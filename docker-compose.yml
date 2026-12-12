@@ -1,0 +1,15 @@
+# Local container test:   docker compose up --build
+# Needs a .env file next to this one (copy .env.example). Data persists in the "eshop-data" volume.
+services:
+  eshop:
+    build: .
+    image: ${DOCKERHUB_USER:-dmchengwa}/eshop:${TAG:-latest}
+    ports:
+      - "8080:8080"
+    env_file: .env
+    volumes:
+      - eshop-data:/data
+    restart: unless-stopped
+    stop_grace_period: 30s      # lets the app finish in-flight requests and close H2 cleanly
+volumes:
+  eshop-data:
