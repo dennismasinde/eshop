@@ -1,5 +1,14 @@
 package io.maddennis.ui;
 
+import java.util.function.Supplier;
+import java.util.function.Consumer;
+import java.util.concurrent.atomic.AtomicReference;
+import java.nio.charset.StandardCharsets;
+import java.io.ByteArrayInputStream;
+import com.vaadin.flow.server.StreamResource;
+import com.vaadin.flow.component.select.Select;
+import com.vaadin.flow.component.html.Anchor;
+import com.vaadin.flow.component.AttachEvent;
 import com.vaadin.flow.component.Component;
 import com.vaadin.flow.component.UI;
 import com.vaadin.flow.component.button.Button;
@@ -129,6 +138,9 @@ public class AdminView extends Div implements BeforeEnterObserver {
     private Set<String> moreKeys = Set.of();
     private boolean moreOpen;
     private final Div content = new Div();
+    private final Div headerActions = new Div();   // the buttons at the top right of the page (Add product, Export CSV, ...)
+    private boolean sidebarCollapsed;
+    private Div collapseToggle;
     private final Div panel = new Div();
     private final Div header = new Div();
     private final Map<String, Div> navItems = new HashMap<>();
@@ -139,9 +151,64 @@ public class AdminView extends Div implements BeforeEnterObserver {
     private OrderFilter orderFilter = OrderFilter.ALL;
     private LocalDate orderFrom;
     private LocalDate orderTo;
+    private String orderQuery = "";
+    private String inventoryQuery = "";
+    private String inventoryCategory;
+    private StockFilter inventoryStock;
+    private int inventoryPage;
+    private String stockQuery = "";
+    private MovementType stockType;
+    private int stockRangeDays;                 // 0 = all time
+    private int stockPage;
+    private String salesQuery = "";
+    private int salesPage;
+    private int orderPage;
+    private static final int ORDER_PAGE_SIZE = 10;
     private SalesFilter salesFilter = SalesFilter.ALL;
     private LocalDate salesFrom;
     private LocalDate salesTo;
+
+    // Products list: filters survive refresh() after a save or a publish toggle.
+    private static final int PRODUCT_PAGE_SIZE = 10;
+    private String productQuery = "";
+    private String categoryQuery = "";
+    private String productCategory;            // category label; null = all
+    private String productBrand;               // null = all
+    private StockFilter productStock;          // null = any
+    private StatusFilter productStatus = StatusFilter.ALL;
+    private int productPage;
+
+    private enum StatusFilter {
+        ALL("All"), PUBLISHED("Published"), DRAFTS("Drafts");
+        private final String label;
+        StatusFilter(String label) { this.label = label; }
+        boolean matches(Product p) {
+            return switch (this) { case ALL -> true; case PUBLISHED -> p.isActive(); case DRAFTS -> !p.isActive(); };
+        }
+    }
+
+    private enum StockFilter {
+        IN("In stock"), LOW("Low stock"), OUT("Out of stock");
+        private final String label;
+        StockFilter(String label) { this.label = label; }
+        boolean matches(Product p) {
+            int n = p.getStock();
+            return switch (this) { case IN -> n > LOW_STOCK; case LOW -> n > 0 && n <= LOW_STOCK; case OUT -> n <= 0; };
+        }
+    }
+
+    /** Sidebar groups, in the order the sections are declared above. */
+    /** Outline icons and labels for the desktop sidebar only; the phone bottom bar keeps the icons in SECTIONS. */
+    private static final Map<String, VaadinIcon> SIDEBAR_ICON = Map.of(
+            "Overview", VaadinIcon.HOME_O, "Products", VaadinIcon.TAG, "Categories", VaadinIcon.GRID_SMALL_O,
+            "Inventory", VaadinIcon.CUBE, "Stock log", VaadinIcon.TIME_BACKWARD, "Orders", VaadinIcon.CART_O,
+            "Shop sales", VaadinIcon.SHOP, "Administrators", VaadinIcon.USERS);
+    private static final Map<String, String> SIDEBAR_LABEL = Map.of("Stock log", "Stock Log", "Shop sales", "Shop Sales");
+    private final Div sidebarHandle = new Div();   // the small tab on the sidebar's right edge
+
+    private static final Map<String, String> GROUP_OF = Map.of(
+            "Overview", "MAIN", "Products", "CATALOG", "Categories", "CATALOG", "Inventory", "STOCK", "Stock log", "STOCK",
+            "Orders", "COMMERCE", "Shop sales", "COMMERCE", "Administrators", "MANAGEMENT");
 
     private static final DateTimeFormatter DAY = DateTimeFormatter.ofPattern("EEE d MMM yyyy", Locale.ENGLISH);
     private static final Instant FAR_FUTURE = Instant.parse("2100-01-01T00:00:00Z");
@@ -211,12 +278,17 @@ public class AdminView extends Div implements BeforeEnterObserver {
         addClassName("admin-shell");
         Div sidebar = new Div();
         sidebar.addClassName("admin-sidebar");
-        Span label = new Span("WORKSPACE");
-        label.addClassName("admin-sidebar-label");
+        collapseToggle = new Div();
+        collapseToggle.addClassName("admin-collapse");
+        makeButton(collapseToggle, () -> setSidebarCollapsed(!sidebarCollapsed, true));
+        sidebarHandle.addClassName("sidebar-handle");
+        makeButton(sidebarHandle, () -> setSidebarCollapsed(!sidebarCollapsed, true));
+        setSidebarCollapsed(false, false);
         sidebarNav.addClassName("admin-nav");
-        sidebar.add(label, sidebarNav);
+        sidebar.add(collapseToggle, sidebarNav, sidebarHandle);
 
         header.addClassNames("admin-header", "page-heading");
+        headerActions.addClassName("admin-header-actions");
         panel.addClassName("admin-panel");
         content.addClassName("admin-content");
         content.add(header, panel);
@@ -224,6 +296,36 @@ public class AdminView extends Div implements BeforeEnterObserver {
         add(sidebar, content, bottomBackdrop, bottomNav);
         buildNav();
         show("Overview");
+    }
+
+    @Override
+    protected void onAttach(AttachEvent attachEvent) {
+        super.onAttach(attachEvent);
+        attachEvent.getUI().getPage()
+                .executeJs("try { return localStorage.getItem('admin.sidebar'); } catch (e) { return null; }")
+                .then(String.class, v -> setSidebarCollapsed("collapsed".equals(v), false));
+    }
+
+    private void setSidebarCollapsed(boolean collapsed, boolean remember) {
+        sidebarCollapsed = collapsed;
+        setClassName("sidebar-collapsed", collapsed);
+        collapseToggle.removeAll();
+        Div logo = new Div(VaadinIcon.BOLT.create());
+        logo.addClassName("sidebar-logo");
+        Span label = new Span(collapsed ? "Expand Sidebar" : "Collapse Sidebar");
+        label.addClassName("collapse-label");
+        Icon panelIcon = VaadinIcon.EXPAND_SQUARE.create();
+        panelIcon.addClassName("collapse-panel");
+        collapseToggle.add(logo, label, panelIcon);
+        sidebarHandle.removeAll();
+        sidebarHandle.add((collapsed ? VaadinIcon.STEP_FORWARD : VaadinIcon.STEP_BACKWARD).create());
+        sidebarHandle.getElement().setAttribute("aria-label", collapsed ? "Expand sidebar" : "Collapse sidebar");
+        collapseToggle.getElement().setAttribute("aria-label", collapsed ? "Expand sidebar" : "Collapse sidebar");
+        collapseToggle.getElement().setAttribute("title", collapsed ? "Expand sidebar" : "Collapse sidebar");
+        if (remember) {
+            UI.getCurrent().getPage().executeJs("try { localStorage.setItem('admin.sidebar', $0); } catch (e) {}",
+                    collapsed ? "collapsed" : "open");
+        }
     }
 
     @Override
@@ -247,6 +349,7 @@ public class AdminView extends Div implements BeforeEnterObserver {
                 orderFilter = OrderFilter.valueOf(filter.get(0));
                 orderFrom = null;       // show the whole history so the order being pointed at is not hidden by a day range
                 orderTo = null;
+                orderPage = 0;
             } catch (IllegalArgumentException ignored) { /* unknown filter: keep the current one */ }
         }
         show(section.get(0));
@@ -284,12 +387,21 @@ public class AdminView extends Div implements BeforeEnterObserver {
     private void buildNav() {
         sidebarNav.removeAll();
         navItems.clear();
+        String[] lastGroup = {null};
         SECTIONS.forEach((key, section) -> {
             if (!allowed(key)) return;
-            Icon icon = section.icon().create();
-            Span text = new Span(section.title());
+            String group = GROUP_OF.getOrDefault(key, "MORE");
+            if (!group.equals(lastGroup[0])) {
+                Span g = new Span(group);
+                g.addClassName("admin-nav-group");
+                sidebarNav.add(g);
+                lastGroup[0] = group;
+            }
+            Icon icon = SIDEBAR_ICON.getOrDefault(key, section.icon()).create();
+            Span text = new Span(SIDEBAR_LABEL.getOrDefault(key, section.title()));
             Div item = new Div(icon, text);
             item.addClassName("admin-nav-item");
+            item.getElement().setAttribute("title", section.title());
             item.addClickListener(e -> show(key));
             navItems.put(key, item);
             sidebarNav.add(item);
@@ -310,8 +422,7 @@ public class AdminView extends Div implements BeforeEnterObserver {
         List<String> more = new ArrayList<>(allowedTabs);
         more.removeAll(main);
         moreKeys = Set.copyOf(more);
-        boolean canSell = role().canSell();
-        boolean hasMore = !more.isEmpty() || canSell;
+        boolean hasMore = !more.isEmpty();
 
         Div bar = new Div();
         bar.addClassName("bottom-bar");
@@ -347,12 +458,6 @@ public class AdminView extends Div implements BeforeEnterObserver {
                 makeButton(item, () -> show(key));
                 bottomItems.put(key, item);
                 moreBar.add(item);
-            }
-            if (canSell) {
-                Div till = new Div(VaadinIcon.DESKTOP.create(), new Span("Point of sale"));
-                till.addClassName("more-item");
-                makeButton(till, () -> { setMoreOpen(false); UI.getCurrent().navigate(PosView.class); });
-                moreBar.add(till);
             }
             bottomNav.add(moreBar);
         }
@@ -391,13 +496,16 @@ public class AdminView extends Div implements BeforeEnterObserver {
 
         Section s = SECTIONS.get(tab);
         header.removeAll();
+        headerActions.removeAll();
         Span eyebrow = new Span("ADMINISTRATION");
         eyebrow.addClassName("eyebrow");
         H1 title = new H1(s.title());
         title.addClassName("page-title");
         Paragraph sub = new Paragraph(s.subtitle());
         sub.addClassName("page-subtitle");
-        header.add(eyebrow, title, sub);
+        Div heading = new Div(eyebrow, title, sub);
+        heading.addClassName("admin-heading");
+        header.add(heading, headerActions);
 
         panel.removeAll();
         switch (tab) {
@@ -512,9 +620,15 @@ public class AdminView extends Div implements BeforeEnterObserver {
                 metric("Low stock", String.valueOf(low), LOW_STOCK + " units or fewer", VaadinIcon.WARNING));
         metrics.addClassName("metric-row");
 
+        List<CustomerOrder> latest = all.stream().sorted(Comparator.comparing(CustomerOrder::getCreatedAt).reversed()).limit(8).toList();
         Grid<CustomerOrder> recent = orderGrid(false);
-        recent.setItems(all.stream().sorted(Comparator.comparing(CustomerOrder::getCreatedAt).reversed()).limit(8).toList());
-        Div recentCard = card(cardHead("Recent orders", null), recent);
+        recent.setItems(latest);
+        Div recentGrid = new Div(recent);
+        recentGrid.addClassName("admin-grid-wrap");
+        Div recentList = new Div();
+        recentList.addClassNames("admin-card-list", "recent-orders-list");
+        latest.forEach(o -> recentList.add(recentOrderRow(o)));
+        Div recentCard = card(cardHead("Recent orders", viewAll("Orders")), recentGrid, recentList);
         recentCard.addClassName("grow");
 
         Div side = new Div(topProductsCard(month.topProducts()), stockHealthCard(catalogue), lowStockCard(catalogue));
@@ -535,16 +649,49 @@ public class AdminView extends Div implements BeforeEnterObserver {
             none.addClassName("muted");
             list.add(none);
         }
+        int rank = 0;
         for (var t : top) {
+            Span badge = new Span("#" + (++rank));
+            badge.addClassName("rank-badge");
             Span name = new Span(t.name());
             name.addClassName("low-name");
             Span figures = new Span(t.units() + " sold · " + kes(t.itemSales()));
             figures.addClassName("muted");
-            Div row = new Div(name, figures);
-            row.addClassName("low-row");
+            Div text = new Div(name, figures);
+            text.addClassName("top-text");
+            Div row = new Div(badge, text);
+            row.addClassNames("low-row", "top-row");
             list.add(row);
         }
-        return card(cardHead("Top products (30 days)", null), list);
+        return card(cardHead("Top products (30 days)", viewAll("Products")), list);
+    }
+
+    /** A quiet "View all" link to another section; null when the signed-in role cannot open that section. */
+    private Button viewAll(String section) {
+        if (!allowed(section)) return null;
+        Button b = new Button("View all", VaadinIcon.ARROW_RIGHT.create(), e -> show(section));
+        b.setIconAfterText(true);
+        b.addThemeVariants(ButtonVariant.LUMO_TERTIARY, ButtonVariant.LUMO_SMALL);
+        b.addClassName("view-all");
+        return b;
+    }
+
+    /** Phone layout of one recent order: number and customer with the date, total and status on the right. */
+    private Component recentOrderRow(CustomerOrder o) {
+        Span title = new Span(o.getOrderNumber() + " \u00b7 " + o.getCustomerName());
+        title.addClassName("ror-title");
+        Span placed = new Span(DATE.format(o.getCreatedAt()));
+        placed.addClassName("muted");
+        Div left = new Div(title, placed);
+        left.addClassName("ror-left");
+        Span total = new Span(kes(o.getTotal()));
+        total.addClassName("aoc-total");
+        Div right = new Div(total, Ui.statusPill(o.getStatus()));
+        right.addClassName("ror-right");
+        Div row = new Div(left, right);
+        row.addClassName("recent-order-row");
+        row.addClickListener(e -> orderDetails(o.getOrderNumber()));
+        return row;
     }
 
     private Div stockHealthCard(List<Product> catalogue) {
@@ -615,21 +762,181 @@ public class AdminView extends Div implements BeforeEnterObserver {
     // ------------------------------------------------------------------ products
 
     private void productsPanel() {
-        Grid<Product> g = productGrid();
-        var data = g.setItems(products.findAll());
+        List<Product> all = products.findAll();
+        AtomicReference<List<Product>> shown = new AtomicReference<>(List.of());
 
-        TextField search = searchField("Search products or brands");
-        search.addValueChangeListener(e -> {
-            String q = e.getValue() == null ? "" : e.getValue().trim().toLowerCase();
-            data.setFilter(p -> q.isEmpty()
-                    || p.getName().toLowerCase().contains(q)
-                    || (p.getBrand() != null && p.getBrand().toLowerCase().contains(q)));
-        });
+        Button addDesktop = primary("Add product", VaadinIcon.PLUS, e -> productDialog(null));
+        addDesktop.addClassName("desktop-add");
+        headerActions.add(addDesktop, exportProductsButton(shown));
 
-        Button add = primary("Add product", VaadinIcon.PLUS, e -> productDialog(null));
-        Div tools = new Div(search, add);
+        TextField search = searchField("Search products, brands or categories");
+        search.setValue(productQuery);
+        Select<String> category = filterSelect("All categories",
+                all.stream().map(p -> p.getCategory().label()).distinct().sorted().toList(), productCategory);
+        Select<String> brand = filterSelect("All brands",
+                all.stream().map(Product::getBrand).filter(b -> b != null && !b.isBlank()).distinct().sorted().toList(), productBrand);
+
+        Div chips = new Div();
+        chips.addClassName("filter-chips");
+        Div results = new Div();
+        Runnable render = () -> renderProducts(all, chips, results, shown);
+
+        search.addValueChangeListener(e -> { productQuery = e.getValue() == null ? "" : e.getValue().trim(); productPage = 0; render.run(); });
+        category.addValueChangeListener(e -> { productCategory = isAllOption(e.getValue()) ? null : e.getValue(); productPage = 0; render.run(); });
+        brand.addValueChangeListener(e -> { productBrand = isAllOption(e.getValue()) ? null : e.getValue(); productPage = 0; render.run(); });
+
+        Button addMobile = primary("Add", VaadinIcon.PLUS, e -> productDialog(null));
+        addMobile.addClassName("mobile-add");
+        Div mainRow = new Div(search, addMobile);   // on phones: one row of its own, so the filters fall below it
+        mainRow.addClassName("tools-main-row");
+        Div tools = new Div(mainRow, category, brand);
         tools.addClassName("admin-tools");
-        panel.add(card(tools, g));
+        panel.add(card(tools, chips, results));
+        render.run();
+    }
+
+    /** A shaded information strip with an icon, for the notes at the top of a screen. */
+    private static Div callout(String text) {
+        Div d = new Div(VaadinIcon.INFO_CIRCLE_O.create(), new Span(text));
+        d.addClassName("admin-callout");
+        return d;
+    }
+
+    /** A button that downloads whatever the supplier returns, as a CSV that opens cleanly in Excel. */
+    private static Component csvButton(String label, String fileName, Supplier<String> csv) {
+        StreamResource res = new StreamResource(fileName, () -> new ByteArrayInputStream(("\uFEFF" + csv.get()).getBytes(StandardCharsets.UTF_8)));
+        Button b = new Button(label, VaadinIcon.DOWNLOAD_ALT.create());
+        Anchor a = new Anchor(res, "");
+        a.getElement().setAttribute("download", true);
+        a.add(b);
+        a.addClassName("admin-export");
+        return a;
+    }
+
+    /** "Showing 1-10 of 42 things", and the pager when there is more than one page. */
+    private static Div listFooter(int from, int to, int total, String noun, int page, int pages, Consumer<Integer> go) {
+        Span count = new Span("Showing " + (from + 1) + "\u2013" + to + " of " + total + " " + noun + (total == 1 ? "" : "s"));
+        count.addClassName("muted");
+        Div footer = new Div(count);
+        footer.addClassName("admin-list-footer");
+        if (pages > 1) footer.add(pager(page, pages, go));
+        return footer;
+    }
+
+    private static boolean isAllOption(String value) { return value == null || value.startsWith("All "); }
+
+    private static Select<String> filterSelect(String allLabel, List<String> options, String current) {
+        Select<String> s = new Select<>();
+        List<String> items = new ArrayList<>();
+        items.add(allLabel);
+        items.addAll(options);
+        s.setItems(items);
+        s.setValue(current != null && options.contains(current) ? current : allLabel);
+        s.addClassName("admin-filter");
+        return s;
+    }
+
+    /** Applies the filters, then draws the status and stock chips, the table (desktop) or cards (phone), and the pager. */
+    private void renderProducts(List<Product> all, Div chips, Div results, AtomicReference<List<Product>> shown) {
+        // chips: counts are over the whole catalogue so they stay put while filtering
+        chips.removeAll();
+        for (StatusFilter f : StatusFilter.values()) {
+            long n = all.stream().filter(f::matches).count();
+            chips.add(filterChip(f.label, n, f == productStatus, () -> { productStatus = f; productPage = 0; renderProducts(all, chips, results, shown); }));
+        }
+        Span divider = new Span();
+        divider.addClassName("chip-divider");
+        chips.add(divider);
+        for (StockFilter f : StockFilter.values()) {
+            long n = all.stream().filter(f::matches).count();
+            chips.add(filterChip(f.label, n, f == productStock, () -> {
+                productStock = productStock == f ? null : f;   // clicking the open one clears it
+                productPage = 0;
+                renderProducts(all, chips, results, shown);
+            }));
+        }
+
+        String q = productQuery.toLowerCase(Locale.ROOT);
+        List<Product> filtered = all.stream()
+                .filter(productStatus::matches)
+                .filter(p -> productStock == null || productStock.matches(p))
+                .filter(p -> productCategory == null || productCategory.equals(p.getCategory().label()))
+                .filter(p -> productBrand == null || productBrand.equals(p.getBrand()))
+                .filter(p -> q.isEmpty()
+                        || p.getName().toLowerCase(Locale.ROOT).contains(q)
+                        || (p.getBrand() != null && p.getBrand().toLowerCase(Locale.ROOT).contains(q))
+                        || p.getCategory().label().toLowerCase(Locale.ROOT).contains(q))
+                .sorted(Comparator.comparing(Product::getId).reversed())   // newest first
+                .toList();
+        shown.set(filtered);
+
+        int pages = Math.max(1, (filtered.size() + PRODUCT_PAGE_SIZE - 1) / PRODUCT_PAGE_SIZE);
+        productPage = Math.min(productPage, pages - 1);
+        int from = productPage * PRODUCT_PAGE_SIZE;
+        int to = Math.min(filtered.size(), from + PRODUCT_PAGE_SIZE);
+        List<Product> page = filtered.subList(from, to);
+
+        results.removeAll();
+        if (filtered.isEmpty()) {
+            Paragraph none = new Paragraph("No products match these filters.");
+            none.addClassName("muted");
+            results.add(none);
+            return;
+        }
+        Grid<Product> g = productGrid();
+        g.setItems(page);
+        Div gridWrap = new Div(g);
+        gridWrap.addClassName("admin-grid-wrap");
+        Div cards = new Div();
+        cards.addClassName("admin-card-list");
+        page.forEach(p -> cards.add(productCard(p)));
+
+        Span count = new Span("Showing " + (from + 1) + "\u2013" + to + " of " + filtered.size() + " product" + (filtered.size() == 1 ? "" : "s"));
+        count.addClassName("muted");
+        Div footer = new Div(count);
+        footer.addClassName("admin-list-footer");
+        if (pages > 1) footer.add(pager(productPage, pages, p -> { productPage = p; renderProducts(all, chips, results, shown); }));
+        results.add(gridWrap, cards, footer);
+    }
+
+    private static Div filterChip(String label, long count, boolean active, Runnable onClick) {
+        Span n = new Span(String.valueOf(count));
+        n.addClassName("count");
+        Div chip = new Div(new Span(label), n);
+        chip.addClassName("filter-chip");
+        chip.setClassName("active", active);
+        chip.getElement().setAttribute("role", "button");
+        chip.getElement().setAttribute("tabindex", "0");
+        chip.getElement().setAttribute("aria-pressed", String.valueOf(active));
+        chip.addClickListener(e -> onClick.run());
+        chip.getElement().addEventListener("keydown", e -> onClick.run()).setFilter("event.key === 'Enter' || event.key === ' '");
+        return chip;
+    }
+
+    /** Previous, 1 2 3 \u2026 N, Next. Shows the first, last and current pages with their neighbours. */
+    private static Div pager(int page, int pages, Consumer<Integer> go) {
+        Div d = new Div();
+        d.addClassName("admin-pager");
+        Button prev = new Button("Previous", e -> go.accept(page - 1));
+        prev.setEnabled(page > 0);
+        prev.addThemeVariants(ButtonVariant.LUMO_SMALL);
+        d.add(prev);
+        java.util.TreeSet<Integer> show = new java.util.TreeSet<>();
+        for (int i : new int[] {0, page - 1, page, page + 1, pages - 1}) if (i >= 0 && i < pages) show.add(i);
+        int last = -1;
+        for (int i : show) {
+            if (last >= 0 && i > last + 1) { Span gap = new Span("\u2026"); gap.addClassName("pager-gap"); d.add(gap); }
+            Button b = new Button(String.valueOf(i + 1), e -> go.accept(i));
+            b.addThemeVariants(ButtonVariant.LUMO_SMALL);
+            if (i == page) { b.addClassName("current"); b.getElement().setAttribute("aria-current", "page"); }
+            d.add(b);
+            last = i;
+        }
+        Button next = new Button("Next", e -> go.accept(page + 1));
+        next.setEnabled(page < pages - 1);
+        next.addThemeVariants(ButtonVariant.LUMO_SMALL);
+        d.add(next);
+        return d;
     }
 
     private Grid<Product> productGrid() {
@@ -641,25 +948,73 @@ public class AdminView extends Div implements BeforeEnterObserver {
         g.addColumn(p -> kes(p.getPrice())).setHeader("Price");
         g.addComponentColumn(AdminView::stockCell).setHeader("Stock");
         g.addComponentColumn(p -> p.isActive() ? pill("Published", "pill-green") : pill("Draft", "pill-grey")).setHeader("Status");
-        g.addComponentColumn(p -> {
-            Button edit = new Button("Edit", VaadinIcon.EDIT.create(), e -> productDialog(p));
-            edit.addThemeVariants(ButtonVariant.LUMO_TERTIARY, ButtonVariant.LUMO_SMALL);
-            Button toggle = new Button(p.isActive() ? "Unpublish" : "Publish",
-                    (p.isActive() ? VaadinIcon.EYE_SLASH : VaadinIcon.EYE).create(), e -> {
-                try {
-                    requireAdmin("Products");
-                    Product fresh = products.findById(p.getId()).orElseThrow();   // not the grid's stale copy (it would overwrite stock)
-                    fresh.setActive(!fresh.isActive());
-                    products.save(fresh);
-                    refresh();
-                } catch (Exception ex) { fail(ex); }
-            });
-            toggle.addThemeVariants(ButtonVariant.LUMO_TERTIARY, ButtonVariant.LUMO_SMALL);
-            HorizontalLayout a = new HorizontalLayout(edit, toggle);
-            a.setSpacing(false);
-            return a;
-        }).setHeader("Actions").setAutoWidth(true);
+        g.addComponentColumn(this::productActions).setHeader("Actions").setAutoWidth(true);
         return g;
+    }
+
+    /** Edit and Publish/Unpublish, the same buttons in the table and on the phone cards. */
+    private Component productActions(Product p) {
+        Button edit = new Button("Edit", VaadinIcon.EDIT.create(), e -> productDialog(p));
+        edit.addThemeVariants(ButtonVariant.LUMO_SMALL);
+        Button toggle = new Button(p.isActive() ? "Unpublish" : "Publish",
+                (p.isActive() ? VaadinIcon.EYE_SLASH : VaadinIcon.EYE).create(), e -> {
+            try {
+                requireAdmin("Products");
+                Product fresh = products.findById(p.getId()).orElseThrow();   // not the list's stale copy (it would overwrite stock)
+                fresh.setActive(!fresh.isActive());
+                products.save(fresh);
+                refresh();
+            } catch (Exception ex) { fail(ex); }
+        });
+        toggle.addThemeVariants(ButtonVariant.LUMO_SMALL);
+        Div a = new Div(edit, toggle);
+        a.addClassName("row-actions");
+        return a;
+    }
+
+    /** Phone layout of one product: photo, name, price and stock, with the actions underneath. */
+    private Component productCard(Product p) {
+        Span name = new Span(p.getName());
+        name.addClassName("apc-name");
+        Span status = p.isActive() ? pill("Published", "pill-green") : pill("Draft", "pill-grey");
+        Div top = new Div(name, status);
+        top.addClassName("apc-top");
+        Span meta = new Span((p.getBrand() == null || p.getBrand().isBlank() ? "" : p.getBrand() + " \u00b7 ") + "Category: " + p.getCategory().label());
+        meta.addClassName("muted");
+        Span price = new Span(kes(p.getPrice()));
+        price.addClassName("apc-price");
+        Div line = new Div(price, stockPill(p));
+        line.addClassName("apc-line");
+        Div body = new Div(top, meta, line, productActions(p));
+        body.addClassName("apc-body");
+        Div card = new Div(thumb(p), body);
+        card.addClassName("admin-product-card");
+        return card;
+    }
+
+    /** Downloads the products that match the current filters (not just the visible page) as a spreadsheet-ready CSV. */
+    private Component exportProductsButton(AtomicReference<List<Product>> shown) {
+        StreamResource csv = new StreamResource("products.csv", () -> {
+            StringBuilder sb = new StringBuilder("\uFEFFName,Brand,Category,Price (KES),Stock,Status\n");
+            for (Product p : shown.get()) {
+                sb.append(csvCell(p.getName())).append(',').append(csvCell(p.getBrand())).append(',')
+                  .append(csvCell(p.getCategory().label())).append(',').append(p.getPrice()).append(',')
+                  .append(p.getStock()).append(',').append(p.isActive() ? "Published" : "Draft").append('\n');
+            }
+            return new ByteArrayInputStream(sb.toString().getBytes(StandardCharsets.UTF_8));
+        });
+        Button b = new Button("Export CSV", VaadinIcon.DOWNLOAD_ALT.create());
+        Anchor a = new Anchor(csv, "");
+        a.getElement().setAttribute("download", true);
+        a.add(b);
+        a.addClassName("admin-export");
+        return a;
+    }
+
+    private static String csvCell(String v) {
+        if (v == null) return "";
+        String x = v.replace("\"", "\"\"");
+        return x.contains(",") || x.contains("\"") || x.contains("\n") ? "\"" + x + "\"" : x;
     }
 
     private static Component stockCell(Product p) {
@@ -741,7 +1096,7 @@ public class AdminView extends Div implements BeforeEnterObserver {
         final UI ui = UI.getCurrent();
         Upload upload = new Upload(UploadHandler.inMemory((meta, data) -> {
             try {
-                String url = images.store(meta.fileName(), meta.contentType(), new java.io.ByteArrayInputStream(data));
+                String url = images.store(meta.fileName(), meta.contentType(), new ByteArrayInputStream(data));
                 ui.access(() -> {
                     imgs.add(url);
                     render[0].run();
@@ -803,11 +1158,10 @@ public class AdminView extends Div implements BeforeEnterObserver {
     // ------------------------------------------------------------------ categories
 
     private void categoriesPanel() {
-        Paragraph note = new Paragraph("Categories appear as tabs in the shop, in this order. Renaming keeps every product in place. "
+        Div note = callout("Categories appear as tabs in the shop, in this order. Renaming keeps every product in place. "
                 + "Archive a category to hide its tab from the shop without losing anything; its products and stock stay as they are, "
                 + "and you can restore it at any time. Permanent delete is only for categories you will never need again, and "
                 + "products still in it must be moved to another category first.");
-        note.addClassName("muted");
         Map<Long, Long> counts = categoryService.productCounts();
         List<Category> list = categoryService.all();
 
@@ -820,38 +1174,89 @@ public class AdminView extends Div implements BeforeEnterObserver {
             return s;
         }).setHeader("Status").setAutoWidth(true);
         g.addColumn(c -> counts.getOrDefault(c.getId(), 0L)).setHeader("Products").setAutoWidth(true);
-        g.addComponentColumn(c -> {
-            int i = list.indexOf(c);
-            Button up = new Button(VaadinIcon.ARROW_UP.create(), e -> moveCategory(c, -1));
-            Button down = new Button(VaadinIcon.ARROW_DOWN.create(), e -> moveCategory(c, 1));
-            up.setEnabled(i > 0);
-            down.setEnabled(i < list.size() - 1);
-            up.addThemeVariants(ButtonVariant.LUMO_TERTIARY, ButtonVariant.LUMO_SMALL);
-            down.addThemeVariants(ButtonVariant.LUMO_TERTIARY, ButtonVariant.LUMO_SMALL);
-            up.getElement().setAttribute("aria-label", "Move " + c.getName() + " up");
-            down.getElement().setAttribute("aria-label", "Move " + c.getName() + " down");
-            HorizontalLayout h = new HorizontalLayout(up, down);
-            h.setSpacing(false);
-            return h;
-        }).setHeader("Order").setAutoWidth(true);
-        g.addComponentColumn(c -> {
-            Button rename = new Button("Rename", VaadinIcon.EDIT.create(), e -> categoryDialog(c));
-            rename.addThemeVariants(ButtonVariant.LUMO_TERTIARY, ButtonVariant.LUMO_SMALL);
-            Button toggle = c.isActive()
-                    ? new Button("Archive", VaadinIcon.ARCHIVE.create(), e -> archiveCategoryDialog(c, counts.getOrDefault(c.getId(), 0L)))
-                    : new Button("Restore", VaadinIcon.ARROW_BACKWARD.create(), e -> restoreCategory(c));
-            toggle.addThemeVariants(ButtonVariant.LUMO_TERTIARY, ButtonVariant.LUMO_SMALL);
-            Button delete = new Button("Delete", VaadinIcon.TRASH.create(), e -> deleteCategoryDialog(c, counts.getOrDefault(c.getId(), 0L), list));
-            delete.addThemeVariants(ButtonVariant.LUMO_TERTIARY, ButtonVariant.LUMO_SMALL, ButtonVariant.LUMO_ERROR);
-            HorizontalLayout h = new HorizontalLayout(rename, toggle, delete);
-            h.setSpacing(false);
-            return h;
-        }).setHeader("Actions").setAutoWidth(true);
+        g.addComponentColumn(c -> categoryArrows(c, list)).setHeader("Order").setAutoWidth(true);
+        g.addComponentColumn(c -> categoryActions(c, counts, list)).setHeader("Actions").setAutoWidth(true);
         g.setItems(list);
+        Div gridWrap = new Div(g);
+        gridWrap.addClassName("admin-grid-wrap");
 
-        Div tools = new Div(primary("Add category", VaadinIcon.PLUS, e -> categoryDialog(null)));
-        tools.addClassName("admin-tools");
-        panel.add(card(note, tools, g));
+        // Phones: one card per category, filtered by the search box
+        Div cards = new Div();
+        cards.addClassNames("admin-card-list", "category-cards");
+        Runnable renderCards = () -> {
+            cards.removeAll();
+            String q = categoryQuery.toLowerCase(Locale.ROOT);
+            list.stream()
+                    .filter(c -> q.isEmpty() || c.getName().toLowerCase(Locale.ROOT).contains(q)
+                            || String.valueOf(c.getCode()).toLowerCase(Locale.ROOT).contains(q))
+                    .forEach(c -> cards.add(categoryCard(c, counts, list)));
+        };
+        TextField search = searchField("Search categories");
+        search.setValue(categoryQuery);
+        search.addValueChangeListener(e -> { categoryQuery = e.getValue() == null ? "" : e.getValue().trim(); renderCards.run(); });
+        Button addMobile = primary("Add", VaadinIcon.PLUS, e -> categoryDialog(null));
+        addMobile.addClassName("mobile-add");
+        Div mobileTools = new Div(search, addMobile);
+        mobileTools.addClassNames("admin-tools", "with-add", "mobile-only");
+        renderCards.run();
+
+        Button addDesktop = primary("Add category", VaadinIcon.PLUS, e -> categoryDialog(null));
+        addDesktop.addClassName("desktop-add");
+        Div tools = new Div(addDesktop);
+        tools.addClassNames("admin-tools", "desktop-only");
+        panel.add(card(mobileTools, note, tools, gridWrap, cards));
+    }
+
+    private Component categoryArrows(Category c, List<Category> list) {
+        int i = list.indexOf(c);
+        Button up = new Button(VaadinIcon.ARROW_UP.create(), e -> moveCategory(c, -1));
+        Button down = new Button(VaadinIcon.ARROW_DOWN.create(), e -> moveCategory(c, 1));
+        up.setEnabled(i > 0);
+        down.setEnabled(i < list.size() - 1);
+        up.addThemeVariants(ButtonVariant.LUMO_TERTIARY, ButtonVariant.LUMO_SMALL);
+        down.addThemeVariants(ButtonVariant.LUMO_TERTIARY, ButtonVariant.LUMO_SMALL);
+        up.getElement().setAttribute("aria-label", "Move " + c.getName() + " up");
+        down.getElement().setAttribute("aria-label", "Move " + c.getName() + " down");
+        HorizontalLayout h = new HorizontalLayout(up, down);
+        h.setSpacing(false);
+        return h;
+    }
+
+    private Component categoryActions(Category c, Map<Long, Long> counts, List<Category> list) {
+        Button rename = new Button("Rename", VaadinIcon.EDIT.create(), e -> categoryDialog(c));
+        rename.addThemeVariants(ButtonVariant.LUMO_TERTIARY, ButtonVariant.LUMO_SMALL);
+        Button toggle = c.isActive()
+                ? new Button("Archive", VaadinIcon.ARCHIVE.create(), e -> archiveCategoryDialog(c, counts.getOrDefault(c.getId(), 0L)))
+                : new Button("Restore", VaadinIcon.ARROW_BACKWARD.create(), e -> restoreCategory(c));
+        toggle.addThemeVariants(ButtonVariant.LUMO_TERTIARY, ButtonVariant.LUMO_SMALL);
+        Button delete = new Button("Delete", VaadinIcon.TRASH.create(), e -> deleteCategoryDialog(c, counts.getOrDefault(c.getId(), 0L), list));
+        delete.addThemeVariants(ButtonVariant.LUMO_TERTIARY, ButtonVariant.LUMO_SMALL, ButtonVariant.LUMO_ERROR);
+        HorizontalLayout h = new HorizontalLayout(rename, toggle, delete);
+        h.setSpacing(false);
+        h.addClassName("category-actions");
+        return h;
+    }
+
+    /** Phone layout of one category: name, code, count and status with the order arrows, the three actions along the foot. */
+    private Component categoryCard(Category c, Map<Long, Long> counts, List<Category> list) {
+        long n = counts.getOrDefault(c.getId(), 0L);
+        Span name = new Span(c.getName());
+        name.addClassName("cc-name");
+        Span code = new Span("Code: " + c.getCode());
+        code.addClassName("muted");
+        Span count = new Span(n + (n == 1 ? " product" : " products"));
+        Span status = pill(c.isActive() ? "Active" : "Archived", c.isActive() ? "pill-green" : "pill-grey");
+        Div line = new Div(count, new Span("\u00b7"), status);
+        line.addClassName("aoc-line");
+        Div text = new Div(name, code, line);
+        text.addClassName("cc-text");
+        Icon folder = VaadinIcon.FOLDER_O.create();
+        folder.addClassName("cc-icon");
+        Div body = new Div(folder, text, categoryArrows(c, list));
+        body.addClassName("cc-body");
+        Div card = new Div(body, categoryActions(c, counts, list));
+        card.addClassName("category-card");
+        return card;
     }
 
     private void moveCategory(Category c, int direction) {
@@ -940,113 +1345,377 @@ public class AdminView extends Div implements BeforeEnterObserver {
     // ------------------------------------------------------------------ inventory
 
     private void inventoryPanel() {
-        Paragraph note = new Paragraph("Stock is shared by the website and the till. Online orders reserve stock when placed and "
-                + "shop sales take it immediately. Receive new goods here, or set a counted quantity after a stock take; "
-                + "both are written to the Stock log.");
-        note.addClassName("muted");
+        List<Product> all = products.findAll();
+        AtomicReference<List<Product>> shown = new AtomicReference<>(List.of());
+        headerActions.add(csvButton("Export stock report", "stock-report.csv", () -> {
+            StringBuilder sb = new StringBuilder("Product,Category,On hand,Status\n");
+            for (Product p : shown.get())
+                sb.append(csvCell(p.getName())).append(',').append(csvCell(p.getCategory().label())).append(',').append(p.getStock()).append(',')
+                  .append(p.getStock() <= 0 ? "Out of stock" : p.getStock() <= LOW_STOCK ? "Low stock" : "In stock").append('\n');
+            return sb.toString();
+        }));
 
+        Div note = callout("Stock is shared by the website and the till. Online orders reserve stock when placed and shop sales take it "
+                + "immediately. Receive new goods here, or set a counted quantity after a stock take; both are written to the Stock log.");
+
+        TextField search = searchField("Search products or category");
+        search.setValue(inventoryQuery);
+        Select<String> category = filterSelect("All categories",
+                all.stream().map(p -> p.getCategory().label()).distinct().sorted().toList(), inventoryCategory);
+        Div chips = new Div();
+        chips.addClassName("filter-chips");
+        Div results = new Div();
+        Runnable render = () -> renderInventory(all, chips, results, shown);
+        search.addValueChangeListener(e -> { inventoryQuery = e.getValue() == null ? "" : e.getValue().trim(); inventoryPage = 0; render.run(); });
+        category.addValueChangeListener(e -> { inventoryCategory = isAllOption(e.getValue()) ? null : e.getValue(); inventoryPage = 0; render.run(); });
+        Div tools = new Div(search, category);
+        tools.addClassName("admin-tools");
+        panel.add(note, card(tools, chips, results));
+        render.run();
+    }
+
+    private void renderInventory(List<Product> all, Div chips, Div results, AtomicReference<List<Product>> shown) {
+        chips.removeAll();
+        for (StockFilter f : StockFilter.values()) {
+            long n = all.stream().filter(f::matches).count();
+            chips.add(filterChip(f.label, n, f == inventoryStock, () -> {
+                inventoryStock = inventoryStock == f ? null : f;
+                inventoryPage = 0;
+                renderInventory(all, chips, results, shown);
+            }));
+        }
+        String q = inventoryQuery.toLowerCase(Locale.ROOT);
+        List<Product> filtered = all.stream()
+                .filter(p -> inventoryStock == null || inventoryStock.matches(p))
+                .filter(p -> inventoryCategory == null || inventoryCategory.equals(p.getCategory().label()))
+                .filter(p -> q.isEmpty() || p.getName().toLowerCase(Locale.ROOT).contains(q)
+                        || p.getCategory().label().toLowerCase(Locale.ROOT).contains(q))
+                .sorted(Comparator.comparing(Product::getName, String.CASE_INSENSITIVE_ORDER))
+                .toList();
+        shown.set(filtered);
+
+        int pages = Math.max(1, (filtered.size() + PRODUCT_PAGE_SIZE - 1) / PRODUCT_PAGE_SIZE);
+        inventoryPage = Math.min(inventoryPage, pages - 1);
+        int from = inventoryPage * PRODUCT_PAGE_SIZE;
+        int to = Math.min(filtered.size(), from + PRODUCT_PAGE_SIZE);
+
+        results.removeAll();
+        if (filtered.isEmpty()) {
+            Paragraph none = new Paragraph("No products match these filters.");
+            none.addClassName("muted");
+            results.add(none);
+            return;
+        }
+        List<Product> page = filtered.subList(from, to);
         Grid<Product> g = styledGrid();
         g.addComponentColumn(AdminView::thumb).setHeader("").setAutoWidth(true).setFlexGrow(0);
         g.addColumn(Product::getName).setHeader("Product").setFlexGrow(1);
         g.addColumn(p -> p.getCategory().label()).setHeader("Category");
         g.addComponentColumn(AdminView::stockCell).setHeader("On hand");
-        g.addComponentColumn(p -> {
-            NumberField qty = new NumberField();
-            qty.setWidth("100px");
-            qty.setMin(1);
-            qty.setStep(1);
-            qty.setPlaceholder("+ qty");
-            Button receive = new Button("Receive", e -> {
-                try {
-                    AdminAccount me = requireAdmin("Inventory");
-                    if (qty.getValue() == null || qty.getValue() < 1 || qty.getValue() % 1 != 0)
-                        throw new IllegalArgumentException("Enter a whole quantity of at least 1.");
-                    inventory.add(p.getId(), qty.getValue().intValue(), MovementType.RESTOCK, null, me.getEmail(), "Stock received");
-                    refresh();
-                    Notification.show("Stock received");
-                } catch (Exception ex) { fail(ex); }
-            });
-            receive.addThemeVariants(ButtonVariant.LUMO_SMALL);
-            HorizontalLayout row = new HorizontalLayout(qty, receive);
-            row.setAlignItems(FlexComponent.Alignment.CENTER);
-            return row;
-        }).setHeader("Receive stock");
-        g.addComponentColumn(p -> {
-            NumberField qty = new NumberField();
-            qty.setWidth("100px");
-            qty.setMin(0);
-            qty.setStep(1);
-            qty.setValue((double) p.getStock());
-            Button save = new Button("Set count", e -> {
-                try {
-                    AdminAccount me = requireAdmin("Inventory");
-                    if (qty.getValue() == null || qty.getValue() < 0 || qty.getValue() % 1 != 0)
-                        throw new IllegalArgumentException("Enter a whole, non-negative stock quantity.");
-                    inventory.setOnHand(p.getId(), qty.getValue().intValue(), me.getEmail(), "Stock count");
-                    refresh();
-                    Notification.show("Stock updated");
-                } catch (Exception ex) { fail(ex); }
-            });
-            save.addThemeVariants(ButtonVariant.LUMO_SMALL, ButtonVariant.LUMO_TERTIARY);
-            HorizontalLayout row = new HorizontalLayout(qty, save);
-            row.setAlignItems(FlexComponent.Alignment.CENTER);
-            return row;
-        }).setHeader("Correct count");
-        g.setItems(products.findAll());
-        panel.add(card(note, g));
+        g.addComponentColumn(this::receiveEditor).setHeader("Receive stock");
+        g.addComponentColumn(this::countEditor).setHeader("Correct count");
+        g.setItems(page);
+        Div gridWrap = new Div(g);
+        gridWrap.addClassName("admin-grid-wrap");
+
+        Div cards = new Div();
+        cards.addClassName("admin-card-list");
+        for (Product p : page) {
+            Span name = new Span(p.getName());
+            name.addClassName("apc-name");
+            Span meta = new Span(p.getCategory().label());
+            meta.addClassName("muted");
+            Div head = new Div(name, stockCell(p));
+            head.addClassName("apc-top");
+            Div body = new Div(head, meta, labelled("Receive stock", receiveEditor(p)), labelled("Correct count", countEditor(p)));
+            body.addClassName("apc-body");
+            Div card = new Div(thumb(p), body);
+            card.addClassName("admin-product-card");
+            cards.add(card);
+        }
+        results.add(gridWrap, cards, listFooter(from, to, filtered.size(), "product", inventoryPage, pages,
+                p -> { inventoryPage = p; renderInventory(all, chips, results, shown); }));
+    }
+
+    private static Component labelled(String label, Component c) {
+        Span l = new Span(label);
+        l.addClassName("muted");
+        Div d = new Div(l, c);
+        d.addClassName("apc-edit");
+        return d;
+    }
+
+    /** "+ qty" and Receive: adds delivered goods to the stock on hand. */
+    private Component receiveEditor(Product p) {
+        NumberField qty = new NumberField();
+        qty.setWidth("100px");
+        qty.setMin(1);
+        qty.setStep(1);
+        qty.setPlaceholder("+ qty");
+        Button receive = new Button("Receive", e -> {
+            try {
+                AdminAccount me = requireAdmin("Inventory");
+                if (qty.getValue() == null || qty.getValue() < 1 || qty.getValue() % 1 != 0)
+                    throw new IllegalArgumentException("Enter a whole quantity of at least 1.");
+                inventory.add(p.getId(), qty.getValue().intValue(), MovementType.RESTOCK, null, me.getEmail(), "Stock received");
+                refresh();
+                Notification.show("Stock received");
+            } catch (Exception ex) { fail(ex); }
+        });
+        receive.addThemeVariants(ButtonVariant.LUMO_SMALL, ButtonVariant.LUMO_PRIMARY);
+        HorizontalLayout row = new HorizontalLayout(qty, receive);
+        row.setAlignItems(FlexComponent.Alignment.CENTER);
+        return row;
+    }
+
+    /** The counted quantity and Set count: replaces the stock on hand after a stock take. */
+    private Component countEditor(Product p) {
+        NumberField qty = new NumberField();
+        qty.setWidth("100px");
+        qty.setMin(0);
+        qty.setStep(1);
+        qty.setValue((double) p.getStock());
+        Button save = new Button("Set count", e -> {
+            try {
+                AdminAccount me = requireAdmin("Inventory");
+                if (qty.getValue() == null || qty.getValue() < 0 || qty.getValue() % 1 != 0)
+                    throw new IllegalArgumentException("Enter a whole, non-negative stock quantity.");
+                inventory.setOnHand(p.getId(), qty.getValue().intValue(), me.getEmail(), "Stock count");
+                refresh();
+                Notification.show("Stock updated");
+            } catch (Exception ex) { fail(ex); }
+        });
+        save.addThemeVariants(ButtonVariant.LUMO_SMALL);
+        HorizontalLayout row = new HorizontalLayout(qty, save);
+        row.setAlignItems(FlexComponent.Alignment.CENTER);
+        return row;
     }
 
     // ------------------------------------------------------------------ stock log
 
+    private static final String[] STOCK_RANGES = {"All time", "Today", "Last 7 days", "Last 30 days"};
+    private static final int[] STOCK_RANGE_DAYS = {0, 1, 7, 30};
+
     private void stockLogPanel() {
+        List<StockMovement> all = inventory.recent();
+        AtomicReference<List<StockMovement>> shown = new AtomicReference<>(List.of());
+        headerActions.add(csvButton("Export CSV", "stock-log.csv", () -> {
+            StringBuilder sb = new StringBuilder("When,Product,What happened,Change,Balance,Reference,By\n");
+            for (StockMovement m : shown.get())
+                sb.append(csvCell(DATE.format(m.getCreatedAt()))).append(',').append(csvCell(m.getProductName())).append(',')
+                  .append(csvCell(m.getType().label())).append(',').append(m.getDelta()).append(',').append(m.getBalanceAfter()).append(',')
+                  .append(csvCell(m.getReference())).append(',').append(csvCell(m.getActor())).append('\n');
+            return sb.toString();
+        }));
+
+        Div note = callout("Showing the latest 300 movements.");
+        TextField search = searchField("Search product, user or reference");
+        search.setValue(stockQuery);
+        List<String> typeLabels = java.util.Arrays.stream(MovementType.values()).map(MovementType::label).toList();
+        Select<String> type = filterSelect("All movements", typeLabels, stockType == null ? null : stockType.label());
+        Select<String> range = new Select<>();
+        range.setItems(STOCK_RANGES);
+        range.setValue(STOCK_RANGES[java.util.Arrays.stream(STOCK_RANGE_DAYS).boxed().toList().indexOf(stockRangeDays) < 0 ? 0
+                : java.util.Arrays.stream(STOCK_RANGE_DAYS).boxed().toList().indexOf(stockRangeDays)]);
+        range.addClassName("admin-filter");
+        Div results = new Div();
+        Runnable render = () -> renderStockLog(all, results, shown);
+        search.addValueChangeListener(e -> { stockQuery = e.getValue() == null ? "" : e.getValue().trim(); stockPage = 0; render.run(); });
+        type.addValueChangeListener(e -> {
+            stockType = isAllOption(e.getValue()) ? null
+                    : java.util.Arrays.stream(MovementType.values()).filter(t -> t.label().equals(e.getValue())).findFirst().orElse(null);
+            stockPage = 0;
+            render.run();
+        });
+        range.addValueChangeListener(e -> {
+            int i = java.util.Arrays.asList(STOCK_RANGES).indexOf(e.getValue());
+            stockRangeDays = i < 0 ? 0 : STOCK_RANGE_DAYS[i];
+            stockPage = 0;
+            render.run();
+        });
+        Div tools = new Div(search, type, range);
+        tools.addClassName("admin-tools");
+        panel.add(card(note, tools, results));
+        render.run();
+    }
+
+    private void renderStockLog(List<StockMovement> all, Div results, AtomicReference<List<StockMovement>> shown) {
+        String q = stockQuery.toLowerCase(Locale.ROOT);
+        Instant since = stockRangeDays == 0 ? Instant.EPOCH
+                : SalesReportService.startOfDay(LocalDate.now(SalesReportService.SHOP_ZONE).minusDays(stockRangeDays - 1L));
+        List<StockMovement> filtered = all.stream()
+                .filter(m -> stockType == null || m.getType() == stockType)
+                .filter(m -> !m.getCreatedAt().isBefore(since))
+                .filter(m -> q.isEmpty()
+                        || String.valueOf(m.getProductName()).toLowerCase(Locale.ROOT).contains(q)
+                        || String.valueOf(m.getReference()).toLowerCase(Locale.ROOT).contains(q)
+                        || String.valueOf(m.getActor()).toLowerCase(Locale.ROOT).contains(q))
+                .toList();
+        shown.set(filtered);
+
+        int pages = Math.max(1, (filtered.size() + PRODUCT_PAGE_SIZE - 1) / PRODUCT_PAGE_SIZE);
+        stockPage = Math.min(stockPage, pages - 1);
+        int from = stockPage * PRODUCT_PAGE_SIZE;
+        int to = Math.min(filtered.size(), from + PRODUCT_PAGE_SIZE);
+
+        results.removeAll();
+        if (filtered.isEmpty()) {
+            Paragraph none = new Paragraph("No stock movements match these filters.");
+            none.addClassName("muted");
+            results.add(none);
+            return;
+        }
+        List<StockMovement> page = filtered.subList(from, to);
         Grid<StockMovement> g = styledGrid();
         g.addColumn(m -> DATE.format(m.getCreatedAt())).setHeader("When").setAutoWidth(true);
         g.addColumn(StockMovement::getProductName).setHeader("Product").setFlexGrow(1);
-        g.addColumn(m -> m.getType().label()).setHeader("What happened");
-        g.addColumn(m -> (m.getDelta() > 0 ? "+" : "") + m.getDelta()).setHeader("Change").setAutoWidth(true);
+        g.addComponentColumn(m -> pill(m.getType().label(), "pill-grey")).setHeader("What happened").setAutoWidth(true);
+        g.addComponentColumn(AdminView::changePill).setHeader("Change").setAutoWidth(true);
         g.addColumn(StockMovement::getBalanceAfter).setHeader("Balance").setAutoWidth(true);
-        g.addColumn(m -> m.getReference() == null ? "" : m.getReference()).setHeader("Reference");
-        g.addColumn(m -> m.getActor() == null ? "" : m.getActor()).setHeader("By");
-        g.setItems(inventory.recent());
-        Paragraph note = new Paragraph("Showing the latest 300 movements.");
-        note.addClassName("muted");
-        panel.add(card(note, g));
+        g.addColumn(m -> m.getReference() == null ? "\u2014" : m.getReference()).setHeader("Reference");
+        g.addColumn(m -> m.getActor() == null ? "" : shortName(m.getActor())).setHeader("By");
+        g.setItems(page);
+        Div gridWrap = new Div(g);
+        gridWrap.addClassName("admin-grid-wrap");
+
+        Map<Long, Product> byId = new HashMap<>();
+        products.findAll().forEach(p -> byId.put(p.getId(), p));
+        Div cards = new Div();
+        cards.addClassName("admin-card-list");
+        for (StockMovement m : page) cards.add(stockMovementCard(m, byId.get(m.getProductId())));
+        results.add(gridWrap, cards, listFooter(from, to, filtered.size(), "movement", stockPage, pages,
+                p -> { stockPage = p; renderStockLog(all, results, shown); }));
+    }
+
+    /** Phone layout of one movement: the time, then photo, product, what happened, the change and balance, then who did it. */
+    private static Component stockMovementCard(StockMovement m, Product product) {
+        Span when = new Span(DATE.format(m.getCreatedAt()));
+        when.addClassName("sl-when");
+
+        Div product1 = new Div();
+        product1.addClassName("sl-product");
+        if (product != null) {
+            Image img = thumb(product);
+            img.addClassName("sl-thumb");
+            product1.add(img);
+        }
+        Span name = new Span(m.getProductName());
+        name.addClassName("sl-name");
+        product1.add(name);
+
+        int d = m.getDelta();
+        Span change = new Span((d > 0 ? "+" : "") + d);
+        change.addClassNames("sl-change", d > 0 ? "up" : d < 0 ? "down" : "flat");
+        Span balance = new Span(String.valueOf(m.getBalanceAfter()));
+        balance.addClassName("sl-balance");
+        Div figures = new Div(pill(m.getType().label(), "pill-blue"), new Span("\u00b7"), change, new Span("\u00b7"), balance);
+        figures.addClassName("sl-figures");
+        Div row = new Div(product1, figures);
+        row.addClassName("sl-row");
+
+        Div card = new Div(when, row);
+        card.addClassName("stock-log-card");
+        if (m.getActor() != null) {
+            com.vaadin.flow.component.avatar.Avatar av = new com.vaadin.flow.component.avatar.Avatar(shortName(m.getActor()));
+            av.setThemeName("xsmall");
+            Span by = new Span(shortName(m.getActor()));
+            Div who = new Div(av, by);
+            who.addClassName("sl-by");
+            card.add(who);
+        }
+        if (m.getReference() != null) {
+            Span ref = new Span("Ref: " + m.getReference());
+            ref.addClassName("muted");
+            card.add(ref);
+        }
+        return card;
+    }
+
+    private static Span changePill(StockMovement m) {
+        int d = m.getDelta();
+        return pill((d > 0 ? "+" : "") + d, d > 0 ? "pill-green" : d < 0 ? "pill-red" : "pill-grey");
     }
 
     // ------------------------------------------------------------------ orders
 
     private void ordersPanel() {
-        AdminAccount me = auth.currentAdmin().orElseThrow();
         Instant from = orderFrom == null ? Instant.EPOCH : SalesReportService.startOfDay(orderFrom);
         Instant to = orderTo == null ? FAR_FUTURE : SalesReportService.endOfDay(orderTo);
         List<CustomerOrder> inRange = orderService.listPlacedBetween(from, to);
+        AtomicReference<List<CustomerOrder>> shown = new AtomicReference<>(List.of());
+
+        headerActions.add(exportOrdersButton(shown));
 
         // Day range: by the day the order was placed
         LocalDate today = LocalDate.now(SalesReportService.SHOP_ZONE);
         DatePicker fromPicker = datePicker("Placed from", orderFrom, today, true);
         DatePicker toPicker = datePicker("Placed to", orderTo, today, true);
-        fromPicker.addValueChangeListener(e -> { orderFrom = e.getValue(); refresh(); });
-        toPicker.addValueChangeListener(e -> { orderTo = e.getValue(); refresh(); });
-        Button todayBtn = quickButton("Today", () -> { orderFrom = today; orderTo = today; refresh(); });
-        Button yesterdayBtn = quickButton("Yesterday", () -> { orderFrom = today.minusDays(1); orderTo = today.minusDays(1); refresh(); });
-        Button allBtn = quickButton("All dates", () -> { orderFrom = null; orderTo = null; refresh(); });
-        Div dates = new Div(fromPicker, toPicker, todayBtn, yesterdayBtn, allBtn);
+        fromPicker.addValueChangeListener(e -> { orderFrom = e.getValue(); orderPage = 0; refresh(); });
+        toPicker.addValueChangeListener(e -> { orderTo = e.getValue(); orderPage = 0; refresh(); });
+        Div dates = new Div(fromPicker, toPicker,
+                quickButton("Today", () -> { orderFrom = today; orderTo = today; orderPage = 0; refresh(); }),
+                quickButton("Yesterday", () -> { orderFrom = today.minusDays(1); orderTo = today.minusDays(1); orderPage = 0; refresh(); }),
+                quickButton("Last 7 days", () -> { orderFrom = today.minusDays(6); orderTo = today; orderPage = 0; refresh(); }),
+                quickButton("Last 30 days", () -> { orderFrom = today.minusDays(29); orderTo = today; orderPage = 0; refresh(); }),
+                quickButton("All dates", () -> { orderFrom = null; orderTo = null; orderPage = 0; refresh(); }));
         dates.addClassName("date-tools");
 
-        // Quick filters with counts for the chosen days
         Div chips = new Div();
         chips.addClassName("filter-chips");
+        Div results = new Div();
+        Runnable render = () -> renderOrders(inRange, chips, results, shown);
+
+        TextField search = searchField("Search order, customer, email or phone");
+        search.setValue(orderQuery);
+        search.addValueChangeListener(e -> { orderQuery = e.getValue() == null ? "" : e.getValue().trim(); orderPage = 0; render.run(); });
+        Div tools = new Div(search);
+        tools.addClassName("admin-tools");
+
+        Div c = card(dates, chips, tools, results);
+        if (inRange.size() >= 500) {
+            Paragraph cap = new Paragraph("Showing the newest 500 orders in this range. Narrow the days to see older ones.");
+            cap.addClassName("muted");
+            c.add(cap);
+        }
+        panel.add(c);
+        render.run();
+    }
+
+    /** Draws the status chips (counted for the chosen days), then the table or cards and the pager for the matching orders. */
+    private void renderOrders(List<CustomerOrder> inRange, Div chips, Div results, AtomicReference<List<CustomerOrder>> shown) {
+        chips.removeAll();
         for (OrderFilter f : OrderFilter.values()) {
             long n = inRange.stream().filter(f::matches).count();
-            Span count = new Span(String.valueOf(n));
-            count.addClassName("count");
-            Div chip = new Div(new Span(f.label), count);
-            chip.addClassName("filter-chip");
-            chip.setClassName("active", f == orderFilter);
-            chip.addClickListener(e -> { orderFilter = f; refresh(); });
-            chips.add(chip);
+            chips.add(filterChip(f.label, n, f == orderFilter, () -> {
+                orderFilter = f;
+                orderPage = 0;
+                renderOrders(inRange, chips, results, shown);
+            }));
         }
 
+        String q = orderQuery.toLowerCase(Locale.ROOT);
+        List<CustomerOrder> filtered = inRange.stream()
+                .filter(orderFilter::matches)
+                .filter(o -> q.isEmpty()
+                        || String.valueOf(o.getOrderNumber()).toLowerCase(Locale.ROOT).contains(q)
+                        || String.valueOf(o.getCustomerName()).toLowerCase(Locale.ROOT).contains(q)
+                        || String.valueOf(o.getCustomerEmail()).toLowerCase(Locale.ROOT).contains(q))
+                .toList();
+        shown.set(filtered);
+
+        int pages = Math.max(1, (filtered.size() + ORDER_PAGE_SIZE - 1) / ORDER_PAGE_SIZE);
+        orderPage = Math.min(orderPage, pages - 1);
+        int from = orderPage * ORDER_PAGE_SIZE;
+        int to = Math.min(filtered.size(), from + ORDER_PAGE_SIZE);
+
+        results.removeAll();
+        if (filtered.isEmpty()) {
+            Paragraph none = new Paragraph("No orders match these filters.");
+            none.addClassName("muted");
+            results.add(none);
+            return;
+        }
+        List<CustomerOrder> page = filtered.subList(from, to);
         Grid<CustomerOrder> g = styledGrid();
         g.addColumn(CustomerOrder::getOrderNumber).setHeader("Order").setAutoWidth(true);
         g.addColumn(CustomerOrder::getCustomerName).setHeader("Customer");
@@ -1056,32 +1725,101 @@ public class AdminView extends Div implements BeforeEnterObserver {
         g.addColumn(o -> o.getAssignedTo() == null ? "" : shortName(o.getAssignedTo())).setHeader("Delivery person").setAutoWidth(true);
         g.addColumn(o -> DATE.format(o.getCreatedAt())).setHeader("Placed").setAutoWidth(true);
         g.addComponentColumn(this::orderActions).setHeader("Manage").setAutoWidth(true);
-        var data = g.setItems(inRange.stream().filter(orderFilter::matches).toList());
+        g.setItems(page);
+        Div gridWrap = new Div(g);
+        gridWrap.addClassName("admin-grid-wrap");
 
-        TextField search = searchField("Search order, customer or email");
-        search.addValueChangeListener(e -> {
-            String q = e.getValue() == null ? "" : e.getValue().trim().toLowerCase();
-            data.setFilter(o -> q.isEmpty()
-                    || String.valueOf(o.getOrderNumber()).toLowerCase().contains(q)
-                    || String.valueOf(o.getCustomerName()).toLowerCase().contains(q)
-                    || String.valueOf(o.getCustomerEmail()).toLowerCase().contains(q));
-        });
-        Div tools = new Div(search);
-        tools.addClassName("admin-tools");
+        Div cards = new Div();
+        cards.addClassName("admin-card-list");
+        page.forEach(o -> cards.add(orderCard(o)));
 
-        Div c = card(dates, chips, tools, g);
-        if (inRange.size() >= 500) {
-            Paragraph cap = new Paragraph("Showing the newest 500 orders in this range. Narrow the days to see older ones.");
-            cap.addClassName("muted");
-            c.add(cap);
-        }
-        panel.add(c);
+        Span count = new Span("Showing " + (from + 1) + "\u2013" + to + " of " + filtered.size() + " order" + (filtered.size() == 1 ? "" : "s"));
+        count.addClassName("muted");
+        Div footer = new Div(count);
+        footer.addClassName("admin-list-footer");
+        if (pages > 1) footer.add(pager(orderPage, pages, p -> { orderPage = p; renderOrders(inRange, chips, results, shown); }));
+        results.add(gridWrap, cards, footer);
     }
 
-    private Component orderActions(CustomerOrder o) {
-        Button details = new Button("Details", e -> orderDetails(o.getOrderNumber()));
+    /** Phone layout of one order: who and when on the left, the total on the right, then the statuses and a full-width button. */
+    private Component orderCard(CustomerOrder o) {
+        Span number = new Span(o.getOrderNumber() + " \u00b7 " + o.getCustomerName());
+        number.addClassName("aoc-number");
+        Span placed = new Span("Placed: " + DATE.format(o.getCreatedAt()));
+        placed.addClassName("muted");
+        Div left = new Div(number, placed);
+        left.addClassName("aoc-left");
+        Span totalLabel = new Span("Total");
+        totalLabel.addClassName("muted");
+        Span total = new Span(kes(o.getTotal()));
+        total.addClassName("aoc-total");
+        Div right = new Div(totalLabel, total);
+        right.addClassName("aoc-right");
+        Div top = new Div(left, right);
+        top.addClassName("aoc-top");
+
+        Span payLabel = new Span("Payment:");
+        payLabel.addClassName("muted");
+        Div statuses = new Div(payLabel, Ui.statusPill(o.getStatus()));
+        statuses.addClassName("aoc-line");
+        if (o.getStatus() == OrderStatus.PAID) {   // delivery only means something once the order is paid
+            Span deliveryLabel = new Span("\u00b7 Delivery:");
+            deliveryLabel.addClassName("muted");
+            statuses.add(deliveryLabel, Ui.deliveryPill(o));
+        }
+        Div card = new Div(top, statuses);
+        if (o.getAssignedTo() != null) {
+            Span courier = new Span("Courier: " + shortName(o.getAssignedTo()));
+            courier.addClassName("muted");
+            card.add(courier);
+        }
+        card.add(orderActions(o, true));
+        card.addClassName("admin-order-card");
+        return card;
+    }
+
+    /** Downloads the orders that match the current filters (not just the visible page) as a spreadsheet-ready CSV. */
+    private Component exportOrdersButton(AtomicReference<List<CustomerOrder>> shown) {
+        StreamResource csv = new StreamResource("orders.csv", () -> {
+            StringBuilder sb = new StringBuilder("\uFEFFOrder,Customer,Email,Total (KES),Payment,Delivery,Delivery person,Placed\n");
+            for (CustomerOrder o : shown.get()) {
+                boolean paid = o.getStatus() == OrderStatus.PAID;
+                sb.append(csvCell(o.getOrderNumber())).append(',').append(csvCell(o.getCustomerName())).append(',')
+                  .append(csvCell(o.getCustomerEmail())).append(',').append(o.getTotal()).append(',')
+                  .append(csvCell(readable(o.getStatus()))).append(',')
+                  .append(csvCell(paid ? readable(o.getFulfilment()) : "")).append(',')
+                  .append(csvCell(o.getAssignedTo() == null ? "" : o.getAssignedTo())).append(',')
+                  .append(csvCell(DATE.format(o.getCreatedAt()))).append('\n');
+            }
+            return new ByteArrayInputStream(sb.toString().getBytes(StandardCharsets.UTF_8));
+        });
+        Button b = new Button("Export CSV", VaadinIcon.DOWNLOAD_ALT.create());
+        Anchor a = new Anchor(csv, "");
+        a.getElement().setAttribute("download", true);
+        a.add(b);
+        a.addClassName("admin-export");
+        return a;
+    }
+
+    /** NOT_DISPATCHED becomes "Not dispatched". */
+    private static String readable(Enum<?> e) {
+        if (e == null) return "";
+        String t = e.name().toLowerCase(Locale.ROOT).replace('_', ' ');
+        return Character.toUpperCase(t.charAt(0)) + t.substring(1);
+    }
+
+    private Component orderActions(CustomerOrder o) { return orderActions(o, false); }
+
+    /** The row of buttons for an order; on a phone card the first one reads "View details" with an arrow. */
+    private Component orderActions(CustomerOrder o, boolean onCard) {
+        Button details = onCard
+                ? new Button("View details", VaadinIcon.ARROW_RIGHT.create(), e -> orderDetails(o.getOrderNumber()))
+                : new Button("Details", e -> orderDetails(o.getOrderNumber()));
+        if (onCard) details.setIconAfterText(true);
         details.addThemeVariants(ButtonVariant.LUMO_TERTIARY, ButtonVariant.LUMO_SMALL);
+        details.addClassName("order-details-btn");
         HorizontalLayout row = new HorizontalLayout(details);
+        row.addClassName("order-actions");
         row.setAlignItems(FlexComponent.Alignment.CENTER);
         row.setSpacing(false);
 
@@ -1348,50 +2086,117 @@ public class AdminView extends Div implements BeforeEnterObserver {
         }
 
         // ---- online money, shown apart so it is never mistaken for till cash
-        Paragraph onlineNote = new Paragraph("Online orders in the same days (paid through Pesapal, not in the till): "
+        panel.add(callout("Online orders in the same days (paid through Pesapal, not in the till): "
                 + kes(online.paid()) + " from " + online.paidCount() + " order(s), refunds " + kes(online.refunded())
-                + (online.refundedCount() == 0 ? "" : " on " + online.refundedCount() + " order(s)") + ", net " + kes(online.net()) + ".");
-        onlineNote.addClassName("muted-line");
-        panel.add(onlineNote);
+                + (online.refundedCount() == 0 ? "" : " on " + online.refundedCount() + " order(s)") + ", net " + kes(online.net()) + "."));
 
         // ---- the sales themselves
         List<PosSale> sales = posSales.findTop500ByCreatedAtGreaterThanEqualAndCreatedAtLessThanOrderByCreatedAtDesc(
                 SalesReportService.startOfDay(salesFrom), SalesReportService.endOfDay(salesTo));
+        AtomicReference<List<PosSale>> shown = new AtomicReference<>(List.of());
+        if (me.getRole().canSell())
+            headerActions.add(primary("New POS sale", VaadinIcon.PLUS, e -> UI.getCurrent().navigate(PosView.class)));
+        headerActions.add(csvButton("Export report", "shop-sales.csv", () -> {
+            StringBuilder sb = new StringBuilder("Receipt,Sold,Cashier,Paid by,Total (KES),Status\n");
+            for (PosSale x : shown.get())
+                sb.append(csvCell(x.getReceiptNumber())).append(',').append(csvCell(DATE.format(x.getCreatedAt()))).append(',')
+                  .append(csvCell(x.getSoldBy())).append(',').append(csvCell(x.getPaymentMethod().label())).append(',')
+                  .append(x.getTotal()).append(',').append(x.getStatus() == PosSale.Status.COMPLETED ? "Completed" : "Voided").append('\n');
+            return sb.toString();
+        }));
+
         Div chips = new Div();
         chips.addClassName("filter-chips");
-        for (SalesFilter f : SalesFilter.values()) {
-            long n = sales.stream().filter(f::matches).count();
-            Span count = new Span(String.valueOf(n));
-            count.addClassName("count");
-            Div chip = new Div(new Span(f.label), count);
-            chip.addClassName("filter-chip");
-            chip.setClassName("active", f == salesFilter);
-            chip.addClickListener(e -> { salesFilter = f; refresh(); });
-            chips.add(chip);
-        }
+        Div results = new Div();
+        TextField search = searchField("Search receipt, cashier or customer");
+        search.setValue(salesQuery);
+        Runnable render = () -> renderSales(sales, chips, results, shown, me);
+        search.addValueChangeListener(e -> { salesQuery = e.getValue() == null ? "" : e.getValue().trim(); salesPage = 0; render.run(); });
+        Div tools = new Div(search);
+        tools.addClassName("admin-tools");
 
-        Grid<PosSale> g = styledGrid();
-        g.addColumn(PosSale::getReceiptNumber).setHeader("Receipt").setAutoWidth(true);
-        g.addColumn(s -> DATE.format(s.getCreatedAt())).setHeader("Sold").setAutoWidth(true);
-        g.addColumn(PosSale::getSoldBy).setHeader("Cashier");
-        g.addColumn(s -> s.getPaymentMethod().label()).setHeader("Paid by");
-        g.addColumn(s -> kes(s.getTotal())).setHeader("Total").setAutoWidth(true);
-        g.addComponentColumn(s -> s.getStatus() == PosSale.Status.COMPLETED
-                ? pill("Completed", "pill-green") : pill("Voided", "pill-grey")).setHeader("Status");
-        g.addComponentColumn(s -> {
-            Button details = new Button("Details", e -> saleDetails(s.getReceiptNumber(), me));
-            details.addThemeVariants(ButtonVariant.LUMO_TERTIARY, ButtonVariant.LUMO_SMALL);
-            return details;
-        }).setHeader("");
-        g.setItems(sales.stream().filter(salesFilter::matches).toList());
-
-        Div listCard = card(cardHead("Sales", null), chips, g);
+        Div listCard = card(cardHead("Sales", null), chips, tools, results);
         String foot = "Make sales from Point of sale in the account menu."
                 + (sales.size() >= 500 ? " Showing the newest 500 sales in these days; the totals above count all of them." : "");
         Paragraph footNote = new Paragraph(foot);
         footNote.addClassName("muted");
         listCard.add(footNote);
         panel.add(listCard);
+        render.run();
+    }
+
+    private void renderSales(List<PosSale> sales, Div chips, Div results, AtomicReference<List<PosSale>> shown, AdminAccount me) {
+        chips.removeAll();
+        for (SalesFilter f : SalesFilter.values()) {
+            long n = sales.stream().filter(f::matches).count();
+            chips.add(filterChip(f.label, n, f == salesFilter, () -> {
+                salesFilter = f;
+                salesPage = 0;
+                renderSales(sales, chips, results, shown, me);
+            }));
+        }
+        String q = salesQuery.toLowerCase(Locale.ROOT);
+        List<PosSale> filtered = sales.stream()
+                .filter(salesFilter::matches)
+                .filter(x -> q.isEmpty()
+                        || String.valueOf(x.getReceiptNumber()).toLowerCase(Locale.ROOT).contains(q)
+                        || String.valueOf(x.getSoldBy()).toLowerCase(Locale.ROOT).contains(q)
+                        || String.valueOf(x.getCustomerName()).toLowerCase(Locale.ROOT).contains(q)
+                        || String.valueOf(x.getCustomerPhone()).toLowerCase(Locale.ROOT).contains(q))
+                .toList();
+        shown.set(filtered);
+
+        int pages = Math.max(1, (filtered.size() + PRODUCT_PAGE_SIZE - 1) / PRODUCT_PAGE_SIZE);
+        salesPage = Math.min(salesPage, pages - 1);
+        int from = salesPage * PRODUCT_PAGE_SIZE;
+        int to = Math.min(filtered.size(), from + PRODUCT_PAGE_SIZE);
+
+        results.removeAll();
+        if (filtered.isEmpty()) {
+            Paragraph none = new Paragraph("No sales match these filters.");
+            none.addClassName("muted");
+            results.add(none);
+            return;
+        }
+        List<PosSale> page = filtered.subList(from, to);
+        Grid<PosSale> g = styledGrid();
+        g.addColumn(PosSale::getReceiptNumber).setHeader("Receipt").setAutoWidth(true);
+        g.addColumn(x -> DATE.format(x.getCreatedAt())).setHeader("Sold").setAutoWidth(true);
+        g.addColumn(x -> shortName(x.getSoldBy())).setHeader("Cashier");
+        g.addColumn(x -> x.getPaymentMethod().label()).setHeader("Paid by");
+        g.addColumn(x -> kes(x.getTotal())).setHeader("Total").setAutoWidth(true);
+        g.addComponentColumn(x -> x.getStatus() == PosSale.Status.COMPLETED
+                ? pill("Completed", "pill-green") : pill("Voided", "pill-grey")).setHeader("Status");
+        g.addComponentColumn(x -> {
+            Button details = new Button("Details", e -> saleDetails(x.getReceiptNumber(), me));
+            details.addThemeVariants(ButtonVariant.LUMO_SMALL);
+            return details;
+        }).setHeader("").setAutoWidth(true);
+        g.setItems(page);
+        Div gridWrap = new Div(g);
+        gridWrap.addClassName("admin-grid-wrap");
+
+        Div cards = new Div();
+        cards.addClassName("admin-card-list");
+        for (PosSale x : page) {
+            Span number = new Span(x.getReceiptNumber());
+            number.addClassName("aoc-number");
+            Div top = new Div(number, x.getStatus() == PosSale.Status.COMPLETED ? pill("Completed", "pill-green") : pill("Voided", "pill-grey"));
+            top.addClassName("aoc-top");
+            Span total = new Span(kes(x.getTotal()));
+            total.addClassName("aoc-total");
+            Div line = new Div(total, new Span(x.getPaymentMethod().label()));
+            line.addClassName("aoc-line");
+            Span meta = new Span(DATE.format(x.getCreatedAt()) + " \u00b7 " + shortName(x.getSoldBy()));
+            meta.addClassName("muted");
+            Button details = new Button("Details", e -> saleDetails(x.getReceiptNumber(), me));
+            details.addThemeVariants(ButtonVariant.LUMO_SMALL);
+            Div card = new Div(top, line, meta, details);
+            card.addClassName("admin-order-card");
+            cards.add(card);
+        }
+        results.add(gridWrap, cards, listFooter(from, to, filtered.size(), "sale", salesPage, pages,
+                p -> { salesPage = p; renderSales(sales, chips, results, shown, me); }));
     }
 
     private void setSalesRange(LocalDate from, LocalDate to) {
@@ -1451,12 +2256,12 @@ public class AdminView extends Div implements BeforeEnterObserver {
 
     private void adminsPanel() {
         AdminAccount me = auth.currentAdmin().orElseThrow();
-        Paragraph who = new Paragraph("Signed in as " + me.getEmail() + " · " + me.getRole());
-        who.addClassName("muted");
-        Div top = card(who);
+        boolean owner = me.getRole() == AdminRole.SUPER_ADMIN;
+        panel.add(callout("Signed in as " + me.getEmail() + " \u00b7 " + me.getRole().name()));
 
-        if (me.getRole() == AdminRole.SUPER_ADMIN) {
+        if (owner) {
             EmailField email = new EmailField("Google account email");
+            email.setPlaceholder("e.g. name@company.com");
             ComboBox<AdminRole> role = new ComboBox<>("Role");
             role.setItems(AdminRole.ADMIN, AdminRole.PRODUCT_MANAGER, AdminRole.ORDER_MANAGER, AdminRole.CASHIER, AdminRole.DELIVERY);
             role.setValue(AdminRole.ADMIN);
@@ -1469,40 +2274,75 @@ public class AdminView extends Div implements BeforeEnterObserver {
                     fail(ex);
                 }
             });
-            HorizontalLayout form = new HorizontalLayout(email, role, invite);
-            form.setAlignItems(FlexComponent.Alignment.END);
-            form.setWidthFull();
-            top.add(form);
+            Div form = new Div(email, role, invite);
+            form.addClassName("invite-form");
+            Paragraph sub = new Paragraph("Grant store management permissions to a team member.");
+            sub.addClassName("muted");
+            panel.add(card(cardHead("Add new administrator", null), sub, form));
         }
 
+        List<AdminAccount> list = admins.findAllByOrderByEmailAsc();
         Grid<AdminAccount> g = styledGrid();
-        g.addColumn(AdminAccount::getEmail).setHeader("Email").setFlexGrow(1);
-        g.addColumn(a -> a.getRole().name()).setHeader("Role");
+        g.addComponentColumn(a -> emailCell(a, me)).setHeader("Email").setFlexGrow(1);
+        g.addComponentColumn(AdminView::roleTag).setHeader("Role").setAutoWidth(true);
         g.addComponentColumn(a -> a.isEnabled() ? pill("Enabled", "pill-green") : pill("Disabled", "pill-grey")).setHeader("Status");
         g.addColumn(a -> a.getLastLoginAt() == null ? "Never" : DATE.format(a.getLastLoginAt())).setHeader("Last login");
-        if (me.getRole() == AdminRole.SUPER_ADMIN) {
-            g.addComponentColumn(a -> {
-                boolean self = a.getId().equals(me.getId());
-                Button role = new Button("Change role", VaadinIcon.EDIT.create(), e -> changeRoleDialog(a));
-                Button toggle = new Button(a.isEnabled() ? "Disable" : "Enable", e -> {
-                    try {
-                        access.setEnabled(requireAdmin("Administrators"), a.getId(), !a.isEnabled());
-                        refresh();
-                    } catch (Exception ex) { fail(ex); }
-                });
-                Button delete = new Button("Delete", VaadinIcon.TRASH.create(), e -> deleteAdminDialog(a));
-                for (Button b : List.of(role, toggle, delete)) {
-                    b.addThemeVariants(ButtonVariant.LUMO_TERTIARY, ButtonVariant.LUMO_SMALL);
-                    b.setEnabled(!self);   // you can't change, disable or delete yourself
-                }
-                delete.addThemeVariants(ButtonVariant.LUMO_ERROR);
-                HorizontalLayout h = new HorizontalLayout(role, toggle, delete);
-                h.setSpacing(false);
-                return h;
-            }).setHeader("Manage").setAutoWidth(true);
+        if (owner) g.addComponentColumn(a -> adminActions(a, me)).setHeader("Actions").setAutoWidth(true);
+        g.setItems(list);
+        Div gridWrap = new Div(g);
+        gridWrap.addClassName("admin-grid-wrap");
+
+        Div cards = new Div();
+        cards.addClassName("admin-card-list");
+        for (AdminAccount a : list) {
+            Div top = new Div(emailCell(a, me), a.isEnabled() ? pill("Enabled", "pill-green") : pill("Disabled", "pill-grey"));
+            top.addClassName("aoc-top");
+            Span login = new Span("Last login: " + (a.getLastLoginAt() == null ? "never" : DATE.format(a.getLastLoginAt())));
+            login.addClassName("muted");
+            Div card = new Div(top, roleTag(a), login);
+            if (owner) card.add(adminActions(a, me));
+            card.addClassName("admin-order-card");
+            cards.add(card);
         }
-        g.setItems(admins.findAllByOrderByEmailAsc());
-        panel.add(top, card(g));
+        panel.add(card(gridWrap, cards));
+    }
+
+    private static Component emailCell(AdminAccount a, AdminAccount me) {
+        Span e = new Span(a.getEmail());
+        Div d = new Div(e);
+        d.addClassName("email-cell");
+        if (a.getId().equals(me.getId())) {
+            Span you = new Span("You");
+            you.addClassName("you-badge");
+            d.add(you);
+        }
+        return d;
+    }
+
+    private static Span roleTag(AdminAccount a) {
+        Span t = new Span(a.getRole().name());
+        t.addClassName("role-tag");
+        return t;
+    }
+
+    private Component adminActions(AdminAccount a, AdminAccount me) {
+        boolean self = a.getId().equals(me.getId());
+        Button role = new Button("Change role", VaadinIcon.EDIT.create(), e -> changeRoleDialog(a));
+        Button toggle = new Button(a.isEnabled() ? "Disable" : "Enable", e -> {
+            try {
+                access.setEnabled(requireAdmin("Administrators"), a.getId(), !a.isEnabled());
+                refresh();
+            } catch (Exception ex) { fail(ex); }
+        });
+        Button delete = new Button("Delete", VaadinIcon.TRASH.create(), e -> deleteAdminDialog(a));
+        for (Button b : List.of(role, toggle, delete)) {
+            b.addThemeVariants(ButtonVariant.LUMO_SMALL);
+            b.setEnabled(!self);   // you can't change, disable or delete yourself
+        }
+        delete.addThemeVariants(ButtonVariant.LUMO_TERTIARY, ButtonVariant.LUMO_ERROR);
+        Div h = new Div(role, toggle, delete);
+        h.addClassName("row-actions");
+        return h;
     }
 
     private void changeRoleDialog(AdminAccount target) {

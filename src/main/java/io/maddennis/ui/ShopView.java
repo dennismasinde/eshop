@@ -1,5 +1,9 @@
 package io.maddennis.ui;
 
+import io.maddennis.auth.AdminRole;
+import com.vaadin.flow.server.VaadinSession;
+import com.vaadin.flow.router.BeforeEnterObserver;
+import com.vaadin.flow.router.BeforeEnterEvent;
 import com.vaadin.flow.component.Text;
 import com.vaadin.flow.component.html.Div;
 import com.vaadin.flow.component.html.H1;
@@ -29,7 +33,7 @@ import java.util.Set;
 
 @Route(value = "", layout = MainLayout.class)
 @PageTitle("Shop phones, laptops & more")
-public class ShopView extends Div {
+public class ShopView extends Div implements BeforeEnterObserver {
 
     private final AuthService auth;
     private final LibraryService library;
@@ -42,6 +46,20 @@ public class ShopView extends Div {
     private final TextField search = new TextField();
     private final Select<SortOption> sort = new Select<>();
     private final Div grid = new Div();
+
+    /**
+     * A delivery person lands on their deliveries the first time they open the shop in a session; after that the shop is
+     * open to them like anyone else (a new session, for example after reopening the app, lands them again).
+     */
+    @Override
+    public void beforeEnter(BeforeEnterEvent event) {
+        VaadinSession vs = VaadinSession.getCurrent();
+        if (vs == null || vs.getAttribute("rider.landed") != null) return;
+        auth.currentAdmin().filter(a -> a.getRole() == AdminRole.DELIVERY).ifPresent(a -> {
+            vs.setAttribute("rider.landed", Boolean.TRUE);
+            event.forwardTo(DeliveriesView.class);
+        });
+    }
 
     public ShopView(ProductService products, CartService cart, ShopConfig shop, CategoryService categoryService,
                     AuthService auth, LibraryService library) {

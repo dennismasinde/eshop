@@ -35,7 +35,7 @@ body { color:var(--shop-ink); background:var(--shop-bg); letter-spacing:-.01em;
 .shop-root { min-height:100vh; display:flex; flex-direction:column; color:var(--shop-ink); }
 .shop-header { position:sticky; top:0; z-index:20; background:rgba(255,255,255,.92); backdrop-filter:blur(1rem);
   border-bottom:1px solid var(--shop-border); }
-.shop-header-inner { max-width:80rem; margin:auto; min-height:4.5rem; padding:.8rem 1.5rem; display:flex;
+.shop-header-inner { box-sizing:border-box; max-width:80rem; margin:auto; min-height:4.5rem; padding:.8rem 1.5rem; display:flex;
   align-items:center; justify-content:space-between; gap:1.25rem; }
 .brand-wrap { display:flex; flex-direction:column; gap:1px; }
 .shop-brand { font-size:1.55rem; line-height:1; letter-spacing:-.075em; font-weight:850; text-decoration:none; color:var(--shop-ink); }
@@ -518,14 +518,15 @@ vaadin-dialog-overlay vaadin-horizontal-layout,.admin-card vaadin-horizontal-lay
 .detail-name-row { display:flex; align-items:flex-start; justify-content:space-between; gap:1rem; }
 .detail-name-row .save-toggle { position:static; flex:none; border:1px solid var(--shop-border); box-shadow:none; }
 .page-heading-row { display:flex; align-items:flex-end; justify-content:space-between; gap:1rem; flex-wrap:wrap; margin-bottom:.25rem; }
-/* ---- Staff pages keep their own navigation ---------------------------------- */
-.header-staff-links .header-nav-link:first-child { color:var(--shop-muted); }
-.header-staff-links .header-nav-link:first-child:hover { color:var(--shop-accent); }
+/* ---- Staff pages keep their own navigation: plain links, the open area in a soft pill ------------------ */
+.back-link { color:var(--shop-muted); }
+.back-link:hover { color:var(--shop-accent); }
+.staff-switcher { display:contents; }   /* the work-area links lay out as direct children of the header links */
 @media(max-width:860px) {
   .staff-area .shop-header-inner { flex-wrap:wrap; }
-  .staff-area:not(.staff-nobar) .header-staff-links { display:none; }          /* administration has its own bottom bar */
-  .staff-nobar .header-staff-links { order:3; flex:1 1 100%; margin:.15rem 0 0; overflow-x:auto; white-space:nowrap; }
-  .staff-nobar .header-staff-links .header-nav-link { display:inline-flex; flex:none; }
+  /* a row under the logo on every staff page, in place of the POS tab on the bottom bar */
+  .staff-area .header-staff-links { order:3; flex:1 1 100%; margin:.15rem 0 0; overflow-x:auto; white-space:nowrap; scrollbar-width:none; }
+  .staff-area .header-staff-links .header-nav-link { display:inline-flex; flex:none; }
 }
 
 /* ==========================================================================
@@ -540,3 +541,260 @@ vaadin-dialog-overlay vaadin-horizontal-layout,.admin-card vaadin-horizontal-lay
 
 /* The header follows the width of the page below it, so the logo stays aligned with the content on administration. */
 .shop-root:has(.admin-shell) .shop-header-inner { max-width:var(--admin-max); }
+
+
+/* ==========================================================================
+   Administration shell and list pattern: grouped, collapsible sidebar; page header with actions;
+   filter chips; table on desktop and cards on phones; pager.
+   ========================================================================== */
+.admin-collapse { display:flex; align-items:center; gap:.7rem; padding:.55rem .85rem; margin:0 0 .5rem; border-radius:.875rem; cursor:pointer;
+  color:rgba(255,255,255,.72); font-weight:650; font-size:.85rem; border-bottom:1px solid rgba(255,255,255,.08); }
+.admin-collapse:hover { color:#fff; background:rgba(255,255,255,.07); }
+.admin-collapse vaadin-icon { width:1rem; height:1rem; flex:none; }
+.admin-nav-group { display:block; margin:.9rem .6rem .3rem; font-size:.65rem; font-weight:800; letter-spacing:.16em; color:rgba(255,255,255,.5); }
+.admin-shell.sidebar-collapsed { grid-template-columns:4.75rem minmax(0,1fr); }
+.sidebar-collapsed .admin-sidebar { padding:.6rem; }
+.sidebar-collapsed .admin-nav-group { display:none; }
+.sidebar-collapsed .admin-nav-item span, .sidebar-collapsed .admin-collapse span { display:none; }
+.sidebar-collapsed .admin-nav-item, .sidebar-collapsed .admin-collapse { justify-content:center; padding-left:0; padding-right:0; }
+
+.admin-header { display:flex; align-items:flex-end; justify-content:space-between; gap:1rem; flex-wrap:wrap; }
+.admin-heading { min-width:0; }
+.admin-header-actions { display:flex; align-items:center; gap:.6rem; flex-wrap:wrap; }
+.admin-header-actions:empty { display:none; }
+.admin-export { text-decoration:none; }
+
+.admin-filter { min-width:11rem; }
+.chip-divider { width:1px; align-self:stretch; background:var(--shop-border); margin:.15rem .25rem; }
+.row-actions { display:flex; gap:.4rem; flex-wrap:nowrap; }
+.admin-list-footer { display:flex; align-items:center; justify-content:space-between; gap:1rem; flex-wrap:wrap; margin-top:1rem; }
+.admin-pager { display:flex; align-items:center; gap:.35rem; flex-wrap:wrap; }
+.admin-pager vaadin-button.current { background:var(--shop-accent); color:#fff; }
+.pager-gap { color:var(--shop-muted); padding:0 .15rem; }
+
+.admin-card-list { display:none; }
+.admin-product-card { display:flex; gap:.8rem; padding:.8rem; border:1px solid var(--shop-border); border-radius:1rem; background:#fff; }
+.admin-product-card .admin-thumb { width:4rem; height:4rem; border-radius:.75rem; flex:none; }
+.apc-body { flex:1; min-width:0; display:flex; flex-direction:column; gap:.3rem; }
+.apc-top { display:flex; justify-content:space-between; align-items:flex-start; gap:.5rem; }
+.apc-name { font-weight:700; line-height:1.25; }
+.apc-line { display:flex; align-items:center; gap:.6rem; flex-wrap:wrap; }
+.apc-price { font-weight:800; }
+
+@media(max-width:860px) {
+  .admin-grid-wrap { display:none; }
+  .admin-card-list { display:grid; gap:.75rem; }
+  .filter-chips { flex-wrap:nowrap; overflow-x:auto; scrollbar-width:none; }
+  .filter-chip { flex:none; }
+  .chip-divider { display:none; }
+  .admin-header { align-items:flex-start; }
+  .admin-header-actions { width:100%; }
+  .admin-header-actions > * { flex:1 1 auto; }
+  .admin-filter { flex:1 1 9rem; min-width:0; }
+}
+
+/* ---- Orders on phones: one card per order ----------------------------------------------------- */
+.admin-order-card { display:flex; flex-direction:column; gap:.35rem; padding:.8rem; border:1px solid var(--shop-border); border-radius:1rem; background:#fff; }
+.aoc-top { display:flex; align-items:center; justify-content:space-between; gap:.5rem; }
+.aoc-number { font-weight:800; }
+.aoc-line { display:flex; align-items:center; gap:.6rem; flex-wrap:wrap; }
+.aoc-total { font-weight:800; }
+
+/* ---- Callouts, tags and the small bits shared by the remaining list screens --------------------------- */
+.admin-callout { display:flex; align-items:flex-start; gap:.7rem; padding:.8rem 1rem; margin:0 0 1rem; border:1px solid var(--shop-border); border-radius:1rem;
+  background:var(--shop-soft); color:var(--neutral-fg); font-size:.9rem; line-height:1.5; }
+.admin-callout vaadin-icon { width:1.1rem; height:1.1rem; flex:none; margin-top:.15rem; color:var(--shop-muted); }
+.apc-edit { display:flex; flex-direction:column; gap:.2rem; margin-top:.25rem; }
+.email-cell { display:flex; align-items:center; gap:.5rem; min-width:0; overflow-wrap:anywhere; }
+.you-badge { padding:.05rem .5rem; border-radius:62.4375rem; background:var(--shop-soft); border:1px solid var(--shop-border); font-size:.7rem; font-weight:700; }
+.role-tag { display:inline-block; padding:.1rem .55rem; border:1px solid var(--shop-border); border-radius:.4rem; font-size:.72rem; font-weight:700; letter-spacing:.03em; }
+
+
+/* ==========================================================================
+   Admin UI refresh (mockups): staff header, phone layouts. The admin bottom bar is deliberately untouched.
+   ========================================================================== */
+
+/* ---- Staff header: "Back to shop" and the work-area switcher sit on one centred line ---- */
+.staff-area .header-staff-links { align-items:center; gap:.75rem; }
+.staff-area .header-staff-links .back-link { display:inline-flex; align-items:center; margin:0; padding:.5rem 1rem; border:1px solid var(--shop-border);
+  border-radius:62.4375rem; background:#fff; color:#2b2f36; font-weight:700; font-size:.9rem; line-height:1.2; }
+.staff-area .header-staff-links .back-link:hover { color:var(--shop-accent); border-color:var(--shop-accent); }
+.staff-switcher { display:inline-flex; align-items:center; gap:.2rem; padding:.25rem; border:1px solid var(--shop-border); border-radius:62.4375rem; background:#fff; }
+.staff-switcher .header-nav-link { display:inline-flex; align-items:center; padding:.45rem 1rem; line-height:1.2; }
+.staff-switcher .header-nav-link[highlight] { background:var(--shop-accent); color:#fff; }
+
+/* ---- Desktop/phone variants of the same control ---- */
+.mobile-add, .admin-card .mobile-only { display:none; }
+.rank-badge { flex:none; min-width:1.9rem; text-align:center; padding:.15rem .4rem; border-radius:62.4375rem; background:var(--neutral-bg); color:var(--neutral-fg); font-size:.72rem; font-weight:800; }
+.top-row { display:flex; align-items:center; gap:.7rem; }
+.top-text { display:flex; flex-direction:column; min-width:0; }
+
+@media (max-width:860px) {
+  /* header: only Administration / Point of sale / Deliveries, as a full-width segmented control */
+  .staff-area .header-staff-links { margin:.25rem 0 0; overflow:visible; }
+  .staff-area .header-staff-links .back-link { display:none; }
+  .staff-area .staff-switcher { display:flex; flex:1 1 auto; width:100%; box-sizing:border-box; border:0; background:var(--neutral-bg); gap:0; }
+  .staff-area .staff-switcher .header-nav-link { flex:1 1 0; justify-content:center; text-align:center; padding:.6rem .25rem; font-size:.9rem; white-space:nowrap; }
+
+  .desktop-add, .admin-card .desktop-only { display:none; }
+  .mobile-add { display:inline-flex; }
+  .admin-card .mobile-only { display:flex; }
+
+  /* search and Add side by side, Add taking only what it needs */
+  .admin-tools.with-add { flex-wrap:wrap; align-items:center; }
+  .admin-tools.with-add > .admin-search { flex:1 1 0; min-width:0; max-width:none; }
+  .admin-tools.with-add > .mobile-add { flex:0 0 auto; max-width:none; }
+  .admin-tools.with-add > vaadin-select { flex:1 1 9rem; }
+
+  .admin-callout { background:#eaf3ff; border-color:#cfe1fb; color:#1f3b63; }
+  .admin-callout vaadin-icon { color:#2f6fd6; }
+  .admin-card-list { gap:.75rem; }
+
+  /* Overview: two wide cards, then three compact tiles */
+  .metric-row { grid-template-columns:repeat(6,minmax(0,1fr)); }
+  .metric-row > .admin-metric { grid-column:span 2; padding:.8rem; }
+  .metric-row > .admin-metric:nth-child(-n+2) { grid-column:span 6; }
+  .metric-row > .admin-metric:nth-child(n+3) .metric-hint,
+  .metric-row > .admin-metric:nth-child(n+3) .metric-icon { display:none; }
+  .metric-row > .admin-metric:nth-child(n+3) .metric-value { font-size:1.3rem; margin-top:.15rem; }
+  .recent-order-row { display:flex; justify-content:space-between; align-items:flex-start; gap:.75rem; padding:.7rem 0; border-bottom:1px solid var(--shop-border); cursor:pointer; }
+  .recent-order-row:last-child { border-bottom:0; }
+  .recent-orders-list { gap:0; }
+  .ror-left, .ror-right { display:flex; flex-direction:column; gap:.2rem; min-width:0; }
+  .ror-right { align-items:flex-end; flex:none; }
+  .ror-title { font-weight:650; }
+  .admin-card-head .view-all { color:var(--shop-accent); font-weight:700; }
+
+  /* Orders */
+  .admin-order-card { gap:.45rem; padding:.9rem; }
+  .aoc-top { align-items:flex-start; }
+  .aoc-left { display:flex; flex-direction:column; gap:.2rem; min-width:0; }
+  .aoc-right { display:flex; flex-direction:column; align-items:flex-end; flex:none; line-height:1.25; }
+  .aoc-right .aoc-total { font-size:1.05rem; }
+  .admin-order-card .order-actions { width:100%; flex-wrap:wrap; gap:.5rem; margin-top:.25rem; }
+  .admin-order-card .order-details-btn { flex:1 1 100%; justify-content:center; border:1px solid var(--shop-border); border-radius:.75rem; background:#fff; color:#2b2f36; font-weight:600; }
+
+  /* Categories */
+  .category-card { border:1px solid var(--shop-border); border-radius:1rem; background:#fff; overflow:hidden; }
+  .cc-body { display:flex; align-items:flex-start; gap:.75rem; padding:.8rem .9rem .6rem; }
+  .cc-icon { width:1.25rem; height:1.25rem; flex:none; margin-top:.15rem; color:#525861; }
+  .cc-text { flex:1; min-width:0; display:flex; flex-direction:column; gap:.2rem; }
+  .cc-name { font-weight:800; }
+  .category-card .category-actions { display:grid; grid-template-columns:repeat(3,1fr); width:100%; border-top:1px solid var(--shop-border); }
+  .category-card .category-actions vaadin-button { margin:0; border-radius:0; min-width:0; }
+  .category-card .category-actions vaadin-button + vaadin-button { border-left:1px solid var(--shop-border); }
+
+  /* Stock log */
+  .stock-log-card { display:flex; flex-direction:column; gap:.5rem; padding:.8rem .9rem; border:1px solid var(--shop-border); border-radius:1rem; background:#fff; }
+  .sl-when { color:var(--shop-muted); font-size:.85rem; }
+  .sl-row { display:flex; align-items:center; justify-content:space-between; gap:.6rem; }
+  .sl-product { display:flex; align-items:center; gap:.6rem; min-width:0; flex:1; }
+  .sl-thumb { width:1.75rem; height:1.75rem; border-radius:.4rem; flex:none; }
+  .sl-name { font-weight:600; min-width:0; }
+  .sl-figures { display:flex; align-items:center; gap:.4rem; flex:none; }
+  .sl-change { font-weight:800; }
+  .sl-change.up { color:#157347; } .sl-change.down { color:#c0392b; } .sl-change.flat { color:var(--shop-muted); }
+  .sl-balance { font-weight:700; }
+  .sl-by { display:flex; align-items:center; gap:.5rem; color:var(--shop-muted); font-size:.85rem; }
+}
+
+
+/* ---- Round 3: products tools row, shop sales takings, administrators form ---- */
+.tools-main-row { display:contents; }          /* desktop: search and the filters stay on one line as before */
+.invite-form { display:flex; flex-wrap:wrap; align-items:flex-end; gap:1rem; }
+.invite-form > vaadin-email-field { flex:1 1 18rem; }
+
+@media (max-width:860px) {
+  /* Products: search and a compact Add share a row, the category and brand filters sit underneath */
+  .tools-main-row { display:flex; align-items:center; gap:.6rem; flex:1 1 100%; width:100%; }
+  .tools-main-row > .admin-search { flex:1 1 0; min-width:0; max-width:none; }
+  .tools-main-row > .mobile-add { flex:0 0 auto; }
+
+  /* Shop sales: From and To side by side, takings as two by two */
+  .date-tools vaadin-date-picker { flex:1 1 calc(50% - .4rem); max-width:none; min-width:0; }
+  .takings-row { grid-template-columns:repeat(2,minmax(0,1fr)); gap:.65rem; }
+  .takings-row > .admin-metric { padding:.9rem; }
+  .takings-row .metric-value { font-size:1.4rem; }
+
+  /* Administrators: email, role and the button each take the full width */
+  .invite-form { flex-direction:column; align-items:stretch; gap:.75rem; }
+  .invite-form > *, .invite-form > vaadin-email-field { width:100%; max-width:none; flex:0 0 auto; box-sizing:border-box; }   /* no flex-basis: in a column it would set the height */
+}
+
+/* "You" stays a pill: it never shrinks or breaks, the email wraps instead */
+.email-cell > span:first-child { min-width:0; overflow-wrap:anywhere; }
+.you-badge { flex:none; white-space:nowrap; line-height:1.4; }
+@media (max-width:860px) {
+  .admin-order-card .aoc-top { align-items:flex-start; }
+  .admin-order-card .email-cell { flex:1 1 auto; min-width:0; flex-wrap:wrap; row-gap:.25rem; }
+  .admin-order-card .aoc-top > .pill { flex:none; }
+}
+
+
+/* ---- Sidebar (desktop): matches the mockup ------------------------------------------------------------ */
+@media (min-width:861px) {
+  .admin-sidebar { background:#101825; border-radius:1.5rem; padding:.9rem .8rem 1rem; box-shadow:0 .75rem 2rem rgba(16,24,37,.22); }
+  .admin-collapse { gap:.75rem; padding:.2rem .5rem .85rem; margin:0 0 .15rem; border-radius:0; border-bottom:1px solid rgba(255,255,255,.08);
+    color:#e6edf7; font-weight:650; font-size:.95rem; }
+  .admin-collapse:hover { background:transparent; color:#fff; }
+  .admin-collapse .collapse-label { flex:1 1 auto; min-width:0; white-space:nowrap; }
+  .admin-collapse .collapse-panel { width:1.1rem; height:1.1rem; color:#aab6c6; }
+  .sidebar-logo { width:2.25rem; height:2.25rem; flex:none; display:grid; place-items:center; border-radius:.7rem; background:#1b2638;
+    border:1px solid rgba(255,255,255,.08); color:#9fb0c8; }
+  .sidebar-logo vaadin-icon { width:1.05rem; height:1.05rem; }
+  .admin-nav { gap:.2rem; }
+  .admin-nav-group { margin:1rem .75rem .35rem; font-size:.7rem; font-weight:600; letter-spacing:.1em; color:#8b97a7; }
+  .admin-nav-item { padding:.7rem .85rem; border-radius:.8rem; color:#e1e8f2; font-weight:550; font-size:.95rem; }
+  .admin-nav-item:hover { background:rgba(255,255,255,.06); color:#fff; }
+  .admin-nav-item.active { background:var(--shop-accent); color:#fff; font-weight:700; }   /* the same blue as buttons and the Administration pill */
+  .sidebar-handle { position:absolute; right:-.85rem; top:50%; transform:translateY(-50%); z-index:2; width:1.7rem; height:2.6rem; display:grid; place-items:center;
+    border-radius:.65rem; background:#1b2638; border:1px solid rgba(255,255,255,.12); color:#cfd8e6; cursor:pointer; box-shadow:0 .25rem .75rem rgba(16,24,37,.3); }
+  .sidebar-handle:hover { background:#243149; color:#fff; }
+  .sidebar-handle vaadin-icon { width:.8rem; height:.8rem; }
+  .sidebar-collapsed .admin-collapse { padding:.2rem 0 .85rem; }
+  .sidebar-collapsed .collapse-panel { display:none; }
+}
+@media (max-width:860px) { .sidebar-handle { display:none; } }
+
+/* ==========================================================================
+   Point of sale: heading chip, category chips, basket count and totals; on phones a Products / Basket switch,
+   rows as cards, and a bar with the running total.
+   ========================================================================== */
+.pos-head { display:flex; align-items:flex-end; justify-content:space-between; gap:1rem; flex-wrap:wrap; }
+.status-chip { display:inline-flex; align-items:center; gap:.5rem; padding:.35rem .85rem; border-radius:62.4375rem; background:#e8f7ee;
+  border:1px solid #bfe8cf; color:#14633a; font-weight:650; font-size:.85rem; }
+.status-chip::before { content:""; width:.5rem; height:.5rem; border-radius:50%; background:#1f9d55; }
+.pos-card-head { display:flex; align-items:center; gap:.6rem; }
+.pos-card-head h3 { margin:0; }
+.pos-card-head .count-pill { margin-right:auto; }
+.count-pill { padding:.1rem .6rem; border:1px solid var(--shop-border); border-radius:62.4375rem; font-size:.78rem; font-weight:700; background:#fff; }
+.pos-empty { margin:.25rem 0; padding:1rem; text-align:center; border:1px dashed var(--shop-border); border-radius:1rem; }
+.pos-stock { font-weight:650; font-size:.85rem; }
+.pos-stock.ok { color:#14733d; }
+.pos-stock.low { color:#b4690e; }
+.pos-stock.out { color:#b42318; }
+.pos-totals { display:flex; flex-direction:column; gap:.25rem; padding-top:.6rem; border-top:1px solid var(--shop-border); }
+.pos-total-line { display:flex; justify-content:space-between; align-items:baseline; font-weight:700; }
+.pos-total { font-size:1.75rem; font-weight:800; }
+.pos-qty { min-width:2rem; text-align:center; font-weight:800; }
+.pos-stepper { display:inline-flex; align-items:center; gap:.4rem; }
+.pos-line-foot { display:flex; align-items:center; justify-content:space-between; gap:.6rem; margin-top:.3rem; }
+.pos-row { align-items:center; }
+.pos-row > vaadin-button { flex:none; }
+.pos-tabs, .pos-cartbar { display:none; }
+
+@media(max-width:860px) {
+  .pos-tabs { display:grid; grid-template-columns:1fr 1fr; gap:.35rem; padding:.3rem; margin-bottom:1rem; border-radius:62.4375rem;
+    background:var(--shop-soft); border:1px solid var(--shop-border); }
+  .pos-tab { display:flex; align-items:center; justify-content:center; gap:.4rem; padding:.6rem; border-radius:62.4375rem; font-weight:700; cursor:pointer; }
+  .pos-tab.active { background:var(--shop-accent); color:#fff; }
+  .pos-grid { display:block; }
+  .pos-grid .pos-basket { display:none !important; }
+  .pos-grid.show-basket .pos-products { display:none; }
+  .pos-grid.show-basket .pos-basket { display:flex !important; }
+  .pos-cartbar { display:flex; align-items:center; justify-content:space-between; gap:.75rem; position:fixed; left:0; right:0; bottom:0; z-index:25;
+    padding:.7rem 1rem calc(.7rem + env(safe-area-inset-bottom, 0px)); background:#fff; border-top:1px solid var(--shop-border); box-shadow:0 -4px 16px rgba(0,0,0,.06); }
+  .pos-cartbar[hidden] { display:none !important; }
+  .pos-bar-text { font-weight:700; }
+  .pos-shell { padding-bottom:6rem; }
+}

@@ -1,5 +1,8 @@
 package io.maddennis.ui;
 
+import com.vaadin.flow.component.Component;
+import io.maddennis.auth.ShopUser;
+import com.vaadin.flow.component.html.Image;
 import com.vaadin.flow.component.UI;
 import com.vaadin.flow.component.button.Button;
 import com.vaadin.flow.component.button.ButtonVariant;
@@ -75,6 +78,22 @@ public class PosView extends Div implements BeforeEnterObserver {
     private final Span totalText = new Span();
     private final Button complete = new Button("Complete sale", VaadinIcon.CHECK.create());
 
+    private String posCategory;                          // category label; null = all
+    private final Div categoryChips = new Div();
+    private final Div resultCards = new Div();           // phones: one row per product
+    private final Div basketCards = new Div();           // phones: one card per basket line
+    private final Paragraph emptyBasket = new Paragraph("Basket is empty. Add products to start a sale.");
+    private final Button emptyButton = new Button("Empty basket");
+    private final Span itemCount = new Span();
+    private final Span discountText = new Span();
+    private final Span barText = new Span();
+    private final Span productsTabCount = new Span();
+    private final Span basketTabCount = new Span();
+    private final Div productsTab = new Div();
+    private final Div basketTab = new Div();
+    private final Div cartBar = new Div();               // phones: items, total and "View basket"
+    private final Div grid = new Div();                  // the two panes; phones show one at a time
+
     public PosView(AuthService auth, ProductRepository products, PosService pos, ShopConfig shop) {
         this.auth = auth;
         this.products = products;
@@ -92,16 +111,11 @@ public class PosView extends Div implements BeforeEnterObserver {
 
         results.addThemeVariants(GridVariant.LUMO_NO_BORDER);
         results.setHeight("420px");
+        results.addComponentColumn(PosView::thumb).setHeader("").setAutoWidth(true).setFlexGrow(0);
         results.addColumn(p -> p.getName() + (p.getBrand() == null || p.getBrand().isBlank() ? "" : " · " + p.getBrand()))
                 .setHeader("Product").setFlexGrow(1);
         results.addColumn(p -> shop.money(p.getPrice())).setHeader("Price").setAutoWidth(true);
-        results.addComponentColumn(p -> {
-            Span s;
-            if (p.getStock() <= 0) { s = new Span("Out of stock"); s.addClassName("stock-out"); }
-            else if (p.getStock() <= 5) { s = new Span(p.getStock() + " left"); s.addClassName("stock-low"); }
-            else s = new Span(String.valueOf(p.getStock()));
-            return s;
-        }).setHeader("In stock").setAutoWidth(true);
+        results.addComponentColumn(PosView::stockLabel).setHeader("In stock").setAutoWidth(true);
         results.addComponentColumn(p -> {
             Button add = new Button("Add", VaadinIcon.PLUS.create(), e -> addToBasket(p));
             add.addThemeVariants(ButtonVariant.LUMO_SMALL, ButtonVariant.LUMO_PRIMARY);
@@ -109,8 +123,12 @@ public class PosView extends Div implements BeforeEnterObserver {
             return add;
         }).setHeader("").setAutoWidth(true).setFlexGrow(0);
 
-        Div left = new Div(new H3("Products"), search, results);
-        left.addClassName("admin-card");
+        categoryChips.addClassName("filter-chips");
+        Div resultGrid = new Div(results);
+        resultGrid.addClassName("admin-grid-wrap");
+        resultCards.addClassName("admin-card-list");
+        Div left = new Div(new H3("Products"), search, categoryChips, resultGrid, resultCards);
+        left.addClassNames("admin-card", "pos-products");
 
         // ---- right: basket and payment
         basketGrid.addThemeVariants(GridVariant.LUMO_NO_BORDER);
@@ -124,6 +142,15 @@ public class PosView extends Div implements BeforeEnterObserver {
             remove.getElement().setAttribute("aria-label", "Remove " + r.product().getName());
             return remove;
         }).setHeader("").setAutoWidth(true).setFlexGrow(0);
+        Div basketGridWrap = new Div(basketGrid);
+        basketGridWrap.addClassName("admin-grid-wrap");
+        basketCards.addClassName("admin-card-list");
+        emptyBasket.addClassNames("muted", "pos-empty");
+        emptyButton.addThemeVariants(ButtonVariant.LUMO_TERTIARY, ButtonVariant.LUMO_SMALL);
+        emptyButton.addClickListener(e -> { basket.clear(); refreshBasket(); });
+        itemCount.addClassName("count-pill");
+        Div basketHead = new Div(new H3("Basket"), itemCount, emptyButton);
+        basketHead.addClassName("pos-card-head");
 
         discount.setMin(0);
         discount.setStep(50);
@@ -140,32 +167,57 @@ public class PosView extends Div implements BeforeEnterObserver {
         customerPhone.setPlaceholder("0712 345 678");
 
         subtotalText.addClassName("muted");
-        totalText.getStyle().set("font-size", "var(--lumo-font-size-xxl, 1.75rem)").set("font-weight", "700");
+        discountText.addClassName("muted");
+        totalText.addClassName("pos-total");
+        Div totalLine = new Div(new Span("Total"), totalText);
+        totalLine.addClassName("pos-total-line");
+        Div totals = new Div(subtotalText, discountText, totalLine);
+        totals.addClassName("pos-totals");
 
         complete.addThemeVariants(ButtonVariant.LUMO_PRIMARY, ButtonVariant.LUMO_LARGE);
         complete.setWidthFull();
         complete.addClickListener(e -> completeSale());
 
-        Div right = new Div(new H3("Basket"), basketGrid, discount, method, reference, customerName, customerPhone,
-                subtotalText, new Div(new Span("Total  "), totalText), complete);
-        right.addClassName("admin-card");
+        Div right = new Div(basketHead, emptyBasket, basketGridWrap, basketCards, discount, method, reference, customerName,
+                customerPhone, totals, complete);
+        right.addClassNames("admin-card", "pos-basket");
         right.getStyle().set("display", "flex").set("flex-direction", "column").set("gap", "0.75rem");
 
-        Span eyebrow = new Span("ADMINISTRATION");
-        eyebrow.addClassName("eyebrow");
-        H1 title = new H1("Point of sale");
-        title.addClassName("page-title");
-        Paragraph sub = new Paragraph("Ring up walk-in sales at the till.");
-        sub.addClassName("page-subtitle");
-        Div headingBlock = new Div(eyebrow, title, sub);
-        headingBlock.addClassName("page-heading");
-        Div grid = new Div(left, right);
+        // ---- heading, with who is selling
+        Div headingBlock = PageHeading.of("POINT OF SALE", "Point of sale", "Ring up walk-in sales at the till.");
+        Span till = new Span("Selling as " + auth.currentUser().map(ShopUser::displayName).orElse("you"));
+        till.addClassName("status-chip");
+        Div head = new Div(headingBlock, till);
+        head.addClassName("pos-head");
+
+        // ---- phones: Products / Basket switch and the bar with the running total
+        productsTab.add(new Span("Products"), productsTabCount);
+        basketTab.add(new Span("Basket"), basketTabCount);
+        for (Div t : List.of(productsTab, basketTab)) {
+            t.addClassName("pos-tab");
+            t.getElement().setAttribute("role", "tab");
+            t.getElement().setAttribute("tabindex", "0");
+        }
+        productsTab.addClickListener(e -> setShowBasket(false));
+        basketTab.addClickListener(e -> setShowBasket(true));
+        Div tabs = new Div(productsTab, basketTab);
+        tabs.addClassName("pos-tabs");
+
+        barText.addClassName("pos-bar-text");
+        Button viewBasket = new Button("View basket", VaadinIcon.ARROW_RIGHT.create(), e -> setShowBasket(true));
+        viewBasket.setIconAfterText(true);
+        viewBasket.addThemeVariants(ButtonVariant.LUMO_PRIMARY);
+        cartBar.add(barText, viewBasket);
+        cartBar.addClassName("pos-cartbar");
+
         grid.addClassName("pos-grid");
-        add(headingBlock, grid);
+        grid.add(left, right);
+        add(head, tabs, grid, cartBar);
 
         updatePaymentFields();
         refreshResults();
         refreshBasket();
+        setShowBasket(false);
     }
 
     @Override
@@ -179,13 +231,81 @@ public class PosView extends Div implements BeforeEnterObserver {
 
     private void refreshResults() {
         String q = search.getValue() == null ? "" : search.getValue().trim().toLowerCase(Locale.ROOT);
-        List<Product> hits = products.findAll(Sort.by("name")).stream()
+        List<Product> all = products.findAll(Sort.by("name"));
+        all.forEach(p -> known.put(p.getId(), p));
+
+        categoryChips.removeAll();
+        categoryChips.add(chip("All", posCategory == null, () -> { posCategory = null; refreshResults(); }));
+        all.stream().map(p -> p.getCategory().label()).distinct().sorted()
+                .forEach(c -> categoryChips.add(chip(c, c.equals(posCategory), () -> { posCategory = c; refreshResults(); })));
+
+        List<Product> matching = all.stream()
+                .filter(p -> posCategory == null || posCategory.equals(p.getCategory().label()))
                 .filter(p -> q.isEmpty()
                         || p.getName().toLowerCase(Locale.ROOT).contains(q)
                         || (p.getBrand() != null && p.getBrand().toLowerCase(Locale.ROOT).contains(q)))
-                .limit(40).toList();
-        hits.forEach(p -> known.put(p.getId(), p));
+                .toList();
+        List<Product> hits = matching.stream().limit(60).toList();
         results.setItems(hits);
+        resultCards.removeAll();
+        hits.forEach(p -> resultCards.add(productRow(p)));
+        productsTabCount.setText("(" + matching.size() + ")");
+    }
+
+    private static Div chip(String label, boolean active, Runnable onClick) {
+        Div c = new Div(new Span(label));
+        c.addClassName("filter-chip");
+        c.setClassName("active", active);
+        c.getElement().setAttribute("role", "button");
+        c.getElement().setAttribute("tabindex", "0");
+        c.getElement().setAttribute("aria-pressed", String.valueOf(active));
+        c.addClickListener(e -> onClick.run());
+        return c;
+    }
+
+    private static Image thumb(Product p) {
+        Image img = new Image(p.imageSrc(), p.getName());
+        img.addClassName("admin-thumb");
+        return img;
+    }
+
+    private static Span stockLabel(Product p) {
+        Span s;
+        if (p.getStock() <= 0) { s = new Span("Out of stock"); s.addClassNames("pos-stock", "out"); }
+        else if (p.getStock() <= 5) { s = new Span(p.getStock() + " left"); s.addClassNames("pos-stock", "low"); }
+        else { s = new Span(p.getStock() + " in stock"); s.addClassNames("pos-stock", "ok"); }
+        return s;
+    }
+
+    /** Phone layout of one product: photo, name and brand, price and stock, and Add. */
+    private Component productRow(Product p) {
+        Span name = new Span(p.getName());
+        name.addClassName("apc-name");
+        Div title = new Div(name);
+        if (p.getBrand() != null && !p.getBrand().isBlank()) {
+            Span brand = new Span(" \u00b7 " + p.getBrand());
+            brand.addClassName("muted");
+            title.add(brand);
+        }
+        Span price = new Span(shop.money(p.getPrice()));
+        price.addClassName("apc-price");
+        Div line = new Div(price, stockLabel(p));
+        line.addClassName("apc-line");
+        Div body = new Div(title, line);
+        body.addClassName("apc-body");
+        Button add = new Button("Add", VaadinIcon.PLUS.create(), e -> addToBasket(p));
+        add.addThemeVariants(ButtonVariant.LUMO_SMALL, ButtonVariant.LUMO_PRIMARY);
+        add.setEnabled(p.getStock() > 0);
+        Div row = new Div(thumb(p), body, add);
+        row.addClassNames("admin-product-card", "pos-row");
+        return row;
+    }
+
+    private void setShowBasket(boolean show) {
+        grid.setClassName("show-basket", show);
+        productsTab.setClassName("active", !show);
+        basketTab.setClassName("active", show);
+        cartBar.setVisible(!show);
     }
 
     private void addToBasket(Product p) {
@@ -223,9 +343,59 @@ public class PosView extends Div implements BeforeEnterObserver {
     }
 
     private void refreshBasket() {
-        basketGrid.setItems(basket.entrySet().stream()
-                .map(en -> new Row(known.get(en.getKey()), en.getValue())).toList());
+        List<Row> rows = basket.entrySet().stream().map(en -> new Row(known.get(en.getKey()), en.getValue())).toList();
+        basketGrid.setItems(rows);
+        basketCards.removeAll();
+        rows.forEach(r -> basketCards.add(basketLine(r)));
+        emptyBasket.setVisible(rows.isEmpty());
+        emptyButton.setVisible(!rows.isEmpty());
         updateTotals();
+    }
+
+    /** Phone layout of one basket line: photo, name, price each, a - qty + stepper, the line total and remove. */
+    private Component basketLine(Row r) {
+        Product p = r.product();
+        Span name = new Span(p.getName());
+        name.addClassName("apc-name");
+        Button remove = new Button(VaadinIcon.TRASH.create(), e -> { basket.remove(p.getId()); refreshBasket(); });
+        remove.addThemeVariants(ButtonVariant.LUMO_TERTIARY, ButtonVariant.LUMO_SMALL, ButtonVariant.LUMO_ERROR);
+        remove.getElement().setAttribute("aria-label", "Remove " + p.getName());
+        Div top = new Div(name, remove);
+        top.addClassName("apc-top");
+        Span each = new Span(shop.money(p.getPrice()) + " each");
+        each.addClassName("muted");
+
+        Button minus = new Button(VaadinIcon.MINUS.create(), e -> changeQty(r, -1));
+        Button plus = new Button(VaadinIcon.PLUS.create(), e -> changeQty(r, 1));
+        for (Button b : List.of(minus, plus)) b.addThemeVariants(ButtonVariant.LUMO_SMALL);
+        minus.getElement().setAttribute("aria-label", "One fewer " + p.getName());
+        plus.getElement().setAttribute("aria-label", "One more " + p.getName());
+        Span qty = new Span(String.valueOf(r.qty()));
+        qty.addClassName("pos-qty");
+        Div stepper = new Div(minus, qty, plus);
+        stepper.addClassName("pos-stepper");
+        Span total = new Span(shop.money(p.getPrice() * r.qty()));
+        total.addClassName("apc-price");
+        Div foot = new Div(stepper, total);
+        foot.addClassName("pos-line-foot");
+
+        Div body = new Div(top, each, foot);
+        body.addClassName("apc-body");
+        Div card = new Div(thumb(p), body);
+        card.addClassName("admin-product-card");
+        return card;
+    }
+
+    private void changeQty(Row r, int delta) {
+        int next = r.qty() + delta;
+        long id = r.product().getId();
+        int max = Math.max(1, r.product().getStock());
+        if (next < 1) basket.remove(id);
+        else if (next > max) {
+            Notification.show("Only " + max + " of " + r.product().getName() + " in stock.", 3000, Notification.Position.MIDDLE);
+            return;
+        } else basket.put(id, next);
+        refreshBasket();
     }
 
     private long subtotal() {
@@ -238,9 +408,18 @@ public class PosView extends Div implements BeforeEnterObserver {
 
     private void updateTotals() {
         long sub = subtotal();
+        long disc = discountValue();
+        long total = Math.max(0, sub - disc);
+        int items = basket.values().stream().mapToInt(Integer::intValue).sum();
+        String itemsText = items + (items == 1 ? " item" : " items");
         subtotalText.setText("Subtotal " + shop.money(sub));
-        totalText.setText(shop.money(Math.max(0, sub - discountValue())));
+        discountText.setText("Discount \u2212" + shop.money(Math.min(disc, sub)));
+        discountText.setVisible(disc > 0);
+        totalText.setText(shop.money(total));
         complete.setEnabled(!basket.isEmpty());
+        itemCount.setText(itemsText);
+        basketTabCount.setText("(" + items + ")");
+        barText.setText(itemsText + " \u00b7 Total " + shop.money(total));
     }
 
     private void updatePaymentFields() {
@@ -281,6 +460,7 @@ public class PosView extends Div implements BeforeEnterObserver {
         method.setValue(PaymentMethod.CASH);
         refreshBasket();
         refreshResults();
+        setShowBasket(false);   // phones: back to the products for the next customer
     }
 
     private void showReceipt(PosSale sale) {

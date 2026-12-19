@@ -104,10 +104,17 @@ public class MainLayout extends Div implements RouterLayout, AfterNavigationObse
             menu.addItem("Notifications", e -> UI.getCurrent().navigate(NotificationsView.class));
             Optional<AdminRole> role = auth.currentRole();
             if (role.isPresent()) {
-                staffLinks.add(headerLink("← Back to shop", ShopView.class, false));
-                if (role.get().usesAdminWorkspace()) staffLinks.add(headerLink("Administration", AdminView.class, true));
-                if (role.get().canSell()) staffLinks.add(headerLink("Point of sale", PosView.class, true));
-                if (role.get().canDeliver()) staffLinks.add(headerLink("Deliveries", DeliveriesView.class, true));
+                menu.addItem("Back to shop", e -> UI.getCurrent().navigate(ShopView.class));   // the header link is hidden on phones
+                RouterLink back = headerLink("← Back to shop", ShopView.class, false);
+                back.addClassName("back-link");
+                staffLinks.add(back);
+                // The work areas this role may use, as one segmented switcher (the open one is highlighted).
+                Div switcher = new Div();
+                switcher.addClassName("staff-switcher");
+                if (role.get().usesAdminWorkspace()) switcher.add(headerLink("Administration", AdminView.class, true));
+                if (role.get().canSell()) switcher.add(headerLink("Point of sale", PosView.class, true));
+                if (role.get().canDeliver()) switcher.add(headerLink("Deliveries", DeliveriesView.class, true));
+                if (switcher.getChildren().findAny().isPresent()) staffLinks.add(switcher);
             }
             if (role.map(AdminRole::canSell).orElse(false)) menu.addItem("Point of sale", e -> UI.getCurrent().navigate(PosView.class));
             if (role.map(AdminRole::canDeliver).orElse(false)) menu.addItem("My deliveries", e -> UI.getCurrent().navigate(DeliveriesView.class));

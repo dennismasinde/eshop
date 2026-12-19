@@ -46,4 +46,5 @@ public class Customer {
     public String getGoogleSub() { return googleSub; }
     public String getEmail() { return email; }
     public String getFullName() { return fullName; }
+    public String getPictureUrl() { return pictureUrl; }
 }
