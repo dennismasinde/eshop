@@ -13,7 +13,6 @@ import com.vaadin.flow.theme.aura.Aura;
 @StyleSheet("styles.css") // Your custom styles
 @Push
 @Viewport("width=device-width, initial-scale=1, viewport-fit=cover")
-@Meta(name = "theme-color", content = "#0E7B67")
 @Meta(name = "mobile-web-app-capable", content = "yes")
 @Meta(name = "apple-mobile-web-app-capable", content = "yes")
 @Meta(name = "apple-mobile-web-app-status-bar-style", content = "default")
@@ -22,7 +21,7 @@ public class AppShell implements AppShellConfigurator {
     /** Makes the shop installable: web app manifest, icons and a small service worker (see sw.js). */
     @Override
     public void configurePage(AppShellSettings settings) {
-        settings.addLink("manifest", "manifest.webmanifest");
+        settings.addLink("manifest", "/tenant/manifest.webmanifest");   // written from the tenant's name and colour (ManifestController)
         settings.addLink("icon", "icons/favicon-32.png");
         settings.addLink("apple-touch-icon", "icons/apple-touch-icon.png");
         settings.addInlineWithContents(

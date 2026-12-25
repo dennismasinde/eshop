@@ -1,5 +1,6 @@
 package io.maddennis.ui;
 
+import io.maddennis.TenantTheme;
 import com.vaadin.flow.component.AttachEvent;
 import com.vaadin.flow.component.DetachEvent;
 import com.vaadin.flow.component.Component;
@@ -53,7 +54,7 @@ public class MainLayout extends Div implements RouterLayout, AfterNavigationObse
     private Registration cartRegistration;
 
     public MainLayout(AuthService auth, CartService cart, ShopConfig shop, NotificationService notifications, WebPushService push,
-                      @Value("${google.client-id:}") String googleClientId) {
+                      TenantTheme theme, @Value("${google.client-id:}") String googleClientId) {
         this.cart = cart;
         this.googleClientId = googleClientId;
         addClassName("shop-root");
@@ -67,7 +68,7 @@ public class MainLayout extends Div implements RouterLayout, AfterNavigationObse
         brandWrap.addClassName("brand-wrap");
         RouterLink brand = new RouterLink(shop.name(), ShopView.class);
         brand.addClassName("shop-brand");
-        Span brandCaption = new Span("ELECTRONICS, DELIVERED");
+        Span brandCaption = new Span(theme.tagline());
         brandCaption.addClassName("brand-caption");
         brandWrap.add(brand, brandCaption);
         Div links = headerLinks;

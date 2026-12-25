@@ -1,5 +1,6 @@
 package io.maddennis.ui;
 
+import io.maddennis.TenantTheme;
 import io.maddennis.auth.AdminRole;
 import com.vaadin.flow.server.VaadinSession;
 import com.vaadin.flow.router.BeforeEnterObserver;
@@ -62,7 +63,7 @@ public class ShopView extends Div implements BeforeEnterObserver {
     }
 
     public ShopView(ProductService products, CartService cart, ShopConfig shop, CategoryService categoryService,
-                    AuthService auth, LibraryService library) {
+                    AuthService auth, LibraryService library, TenantTheme theme) {
         this.auth = auth;
         this.library = library;
         this.products = products;
@@ -75,14 +76,14 @@ public class ShopView extends Div implements BeforeEnterObserver {
         hero.addClassName("shop-hero");
         Div heroCopy = new Div();
         heroCopy.addClassName("shop-hero-copy");
-        Span eyebrow = new Span("NEW ARRIVALS");
+        Span eyebrow = new Span(theme.heroEyebrow());
         eyebrow.addClassName("eyebrow");
         H1 title = new H1();
         title.addClassName("hero-title");
-        Span accent = new Span("fair prices.");
+        Span accent = new Span(theme.heroAccent());
         accent.addClassName("hero-accent");
-        title.add(new Text("Great tech, "), accent);
-        Paragraph sub = new Paragraph("Phones, laptops, audio and gaming gear from brands you can trust.");
+        title.add(new Text(theme.heroTitle() + " "), accent);
+        Paragraph sub = new Paragraph(theme.heroSubtitle());
         sub.addClassName("hero-subtitle");
         heroCopy.add(eyebrow, title, sub);
         hero.add(heroCopy);

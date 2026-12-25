@@ -25,6 +25,12 @@
   --warn-bg:#fff2d9; --warn-fg:#98600c;
   --bad-bg:#ffebeb;  --bad-fg:#ad3030;
   --neutral-bg:#eef2ef; --neutral-fg:#526159;
+  /* Brand shades. The defaults below are the original Eshop; a tenant's colours (SHOP_COLOR_*) replace them at page load,
+     see TenantTheme. Anything brand-coloured below must use these, never a fixed hex code. */
+  --on-accent:#fff; --on-lime:#0f2a23;
+  --shop-accent-rgb:11,128,107; --shop-accent-light-rgb:63,200,150; --shop-lime-rgb:155,229,100; --shop-dark-rgb:15,42,35;
+  --shop-dark-lift:#0f3b2d;
+  --shop-sidebar:#101825; --shop-sidebar-raise:#1b2638; --shop-sidebar-raise2:#243149; --shop-sidebar-rgb:16,24,37;
 }
 html { background:var(--shop-bg); }
 body { color:var(--shop-ink); background:var(--shop-bg); letter-spacing:-.01em;
@@ -49,8 +55,8 @@ body { color:var(--shop-ink); background:var(--shop-bg); letter-spacing:-.01em;
   width:2.625rem; height:2.625rem; border-radius:50%; background:var(--shop-bg); border:1px solid var(--shop-border); }
 .cart-link:hover { color:var(--shop-accent); background:var(--shop-soft); }
 .cart-count { position:absolute; top:-0.3125rem; right:-0.3125rem; min-width:1.1875rem; height:1.1875rem; padding:0 0.3125rem; border-radius:0.75rem;
-  background:var(--shop-accent); color:#fff; font-size:.7rem; font-weight:750; display:flex; align-items:center; justify-content:center; }
-.sign-in-link { font-weight:700; text-decoration:none; color:#fff; background:var(--shop-accent); padding:.55rem 1.1rem; border-radius:62.4375rem; }
+  background:var(--shop-accent); color:var(--on-accent); font-size:.7rem; font-weight:750; display:flex; align-items:center; justify-content:center; }
+.sign-in-link { font-weight:700; text-decoration:none; color:var(--on-accent); background:var(--shop-accent); padding:.55rem 1.1rem; border-radius:62.4375rem; }
 .sign-in-link:hover { background:var(--shop-accent-strong); }
 .user-trigger { display:flex; align-items:center; gap:.55rem; cursor:pointer; padding:.25rem .6rem .25rem .3rem;
   border-radius:62.4375rem; border:1px solid var(--shop-border); background:#fff; }
@@ -76,7 +82,7 @@ body { color:var(--shop-ink); background:var(--shop-bg); letter-spacing:-.01em;
 
 /* ---- Buttons and inputs -------------------------------------------------- */
 vaadin-button { --vaadin-button-border-radius:62.4375rem; font-weight:700; }
-vaadin-button[theme~="primary"] { --vaadin-button-background:var(--shop-accent); --vaadin-button-text-color:#fff;
+vaadin-button[theme~="primary"] { --vaadin-button-background:var(--shop-accent); --vaadin-button-text-color:var(--on-accent);
   --vaadin-button-background-hover:var(--shop-accent-strong); }
 vaadin-text-field,vaadin-combo-box,vaadin-text-area,vaadin-select,vaadin-number-field,vaadin-integer-field,vaadin-email-field
 { --vaadin-input-field-border-radius:0.875rem; }
@@ -84,12 +90,12 @@ vaadin-text-field,vaadin-combo-box,vaadin-text-area,vaadin-select,vaadin-number-
 /* ---- Hero ---------------------------------------------------------------- */
 .shop-hero { position:relative; display:flex; align-items:center; min-height:11rem; overflow:hidden; border-radius:1.75rem; color:#fff;
   margin:0 0 1.5rem; box-shadow:var(--shop-shadow);
-  background:radial-gradient(circle at 85% 20%,rgba(63,200,150,.5),rgba(63,200,150,0) 50%),
-             radial-gradient(circle at 0% 110%,rgba(155,229,100,.25),rgba(155,229,100,0) 45%),
-             linear-gradient(140deg,#0f3b2d,var(--shop-dark) 65%); }
+  background:radial-gradient(circle at 85% 20%,rgba(var(--shop-accent-light-rgb),.5),rgba(var(--shop-accent-light-rgb),0) 50%),
+             radial-gradient(circle at 0% 110%,rgba(var(--shop-lime-rgb),.25),rgba(var(--shop-lime-rgb),0) 45%),
+             linear-gradient(140deg,var(--shop-dark-lift),var(--shop-dark) 65%); }
 .shop-hero-copy { position:relative; z-index:2; padding:2rem 3rem; display:flex; flex-direction:column; align-items:flex-start; gap:.75rem; max-width:40rem; }
 .shop-hero .eyebrow { display:inline-flex; align-items:center; gap:.5rem; margin:0; padding:.35rem .85rem; border-radius:62.4375rem;
-  background:rgba(155,229,100,.14); border:1px solid rgba(155,229,100,.35); color:var(--shop-lime); }
+  background:rgba(var(--shop-lime-rgb),.14); border:1px solid rgba(var(--shop-lime-rgb),.35); color:var(--shop-lime); }
 .shop-hero .eyebrow:before { content:""; width:0.5rem; height:0.5rem; border-radius:50%; background:var(--shop-lime); animation:hero-blink 2s ease-in-out infinite; }
 .hero-title { margin:0; color:#fff; font-size:clamp(2.1rem,3.6vw,2.75rem); line-height:1.08; letter-spacing:-.05em; font-weight:850; }
 .hero-accent { color:var(--shop-lime); }
@@ -166,7 +172,7 @@ vaadin-tab[selected] { background:var(--shop-dark); color:#fff; }
 .narrow-card { max-width:29.375rem; margin:clamp(2rem,8vh,5rem) auto; padding:2.7rem 2rem; text-align:center;
   border:1px solid var(--shop-border); border-radius:1.75rem; background:#fff; box-shadow:var(--shop-shadow); }
 .signin-mark { width:3.625rem; height:3.625rem; display:grid; place-items:center; margin:0 auto 1.3rem; border-radius:1.1875rem 1.1875rem 1.1875rem 0.375rem;
-  background:var(--shop-accent); color:#fff; font-size:1.8rem; font-weight:900; letter-spacing:-.08em; box-shadow:0 0.625rem 1.5rem rgba(8,127,104,.22); }
+  background:var(--shop-accent); color:var(--on-accent); font-size:1.8rem; font-weight:900; letter-spacing:-.08em; box-shadow:0 0.625rem 1.5rem rgba(var(--shop-accent-rgb),.22); }
 .signin-title { font-size:2rem; letter-spacing:-.06em; margin:.2rem 0 .6rem; }
 .signin-copy { color:var(--shop-muted); line-height:1.7; }
 .google-signin-button { display:flex; justify-content:center; min-height:3rem; margin-top:1.5rem; }
@@ -211,7 +217,7 @@ vaadin-grid::part(row):hover { background:#f6fbf8; }
   color:#b9d3c9; font-weight:650; font-size:.92rem; transition:background .15s ease,color .15s ease; user-select:none; }
 .admin-nav-item vaadin-icon { width:1.125rem; height:1.125rem; flex:none; }
 .admin-nav-item:hover { background:rgba(255,255,255,.07); color:#fff; }
-.admin-nav-item.active { background:var(--shop-lime); color:#0f2a23; }
+.admin-nav-item.active { background:var(--shop-lime); color:var(--on-lime); }
 .admin-content { min-width:0; }
 .admin-header { margin-bottom:1.25rem; }
 .admin-header .page-subtitle { margin:0; }
@@ -354,7 +360,7 @@ vaadin-dialog-overlay vaadin-horizontal-layout,.admin-card vaadin-horizontal-lay
   .admin-content { grid-column: 1; width: 100%; }
   body:has(.bottom-nav) .shop-footer { padding-bottom: calc(6.5rem + env(safe-area-inset-bottom, 0px)); }
 
-  .bottom-backdrop { display: block; position: fixed; inset: 0; z-index: 89; background: rgba(15, 42, 35, .4);
+  .bottom-backdrop { display: block; position: fixed; inset: 0; z-index: 89; background: rgba(var(--shop-dark-rgb),.4);
     opacity: 0; pointer-events: none; transition: opacity .25s ease; }
   .bottom-backdrop.open { opacity: 1; pointer-events: auto; }
 
@@ -362,18 +368,18 @@ vaadin-dialog-overlay vaadin-horizontal-layout,.admin-card vaadin-horizontal-lay
     bottom: calc(0.75rem + env(safe-area-inset-bottom, 0px)); padding: 0 .75rem; box-sizing: border-box; pointer-events: none; }
   .bottom-bar { pointer-events: auto; display: flex; align-items: center; justify-content: space-between; width: 100%; max-width: 26.25rem;
     box-sizing: border-box; padding: .45rem .6rem; gap: .1rem; border-radius: 62.4375rem; background: #fff; border: 1px solid var(--shop-border);
-    box-shadow: 0 0.375rem 1.25rem rgba(16, 40, 31, .12); }
+    box-shadow: 0 0.375rem 1.25rem rgba(var(--shop-dark-rgb),.12); }
 
   .bottom-item { position: relative; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: .2rem;
     flex: 1 1 0; min-width: 0; height: 3.5rem; border-radius: 62.4375rem; cursor: pointer; color: #526159; text-decoration: none;
     -webkit-tap-highlight-color: transparent; transition: color .2s ease; user-select: none; }
   .bottom-item vaadin-icon { width: 1.3125rem; height: 1.3125rem; }
   .bottom-label { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: .62rem; font-weight: 700; letter-spacing: 0; line-height: 1; }
-  .bottom-item.active, .bottom-item[highlight] { background: var(--shop-accent); color: #fff; }
+  .bottom-item.active, .bottom-item[highlight] { background: var(--shop-accent); color:var(--on-accent); }
   .bottom-item.active vaadin-icon, .bottom-item[highlight] vaadin-icon { color: #fff; }
 
-  .bottom-fab { display: grid; place-items: center; width: 3.375rem; height: 3.375rem; flex: none; margin: 0 .2rem; border-radius: 50%; cursor: pointer; color: #fff;
-    background: var(--shop-accent); box-shadow: 0 0.375rem 1rem rgba(11, 128, 107, .5); -webkit-tap-highlight-color: transparent;
+  .bottom-fab { display: grid; place-items: center; width: 3.375rem; height: 3.375rem; flex: none; margin: 0 .2rem; border-radius: 50%; cursor: pointer; color:var(--on-accent);
+    background: var(--shop-accent); box-shadow: 0 0.375rem 1rem rgba(var(--shop-accent-rgb),.5); -webkit-tap-highlight-color: transparent;
     transition: transform .2s ease, background .2s ease, box-shadow .2s ease; user-select: none; }
   .bottom-fab:active { transform: scale(.94); }
   .bottom-fab.has-active { box-shadow: 0 0 0 0.1875rem #fff, 0 0 0 0.3125rem var(--shop-lime); }
@@ -382,7 +388,7 @@ vaadin-dialog-overlay vaadin-horizontal-layout,.admin-card vaadin-horizontal-lay
   .bottom-nav.open .bottom-fab vaadin-icon { transform: rotate(45deg); } /* plus turns into a cross */
 
   .bottom-more { display: flex; align-items: center; gap: .15rem; max-width: 100%; box-sizing: border-box; padding: .5rem .7rem;
-    border-radius: 62.4375rem; background: #fff; border: 1px solid var(--shop-border); box-shadow: 0 0.375rem 1.25rem rgba(16, 40, 31, .12); overflow-x: auto; scrollbar-width: none;
+    border-radius: 62.4375rem; background: #fff; border: 1px solid var(--shop-border); box-shadow: 0 0.375rem 1.25rem rgba(var(--shop-dark-rgb),.12); overflow-x: auto; scrollbar-width: none;
     opacity: 0; visibility: hidden; pointer-events: none; transform: translateY(0.875rem) scale(.92); transform-origin: bottom center;
     transition: opacity .22s ease, transform .28s cubic-bezier(.2, .8, .2, 1), visibility 0s linear .28s; }
   .bottom-more::-webkit-scrollbar { display: none; }
@@ -569,7 +575,7 @@ vaadin-dialog-overlay vaadin-horizontal-layout,.admin-card vaadin-horizontal-lay
 .row-actions { display:flex; gap:.4rem; flex-wrap:nowrap; }
 .admin-list-footer { display:flex; align-items:center; justify-content:space-between; gap:1rem; flex-wrap:wrap; margin-top:1rem; }
 .admin-pager { display:flex; align-items:center; gap:.35rem; flex-wrap:wrap; }
-.admin-pager vaadin-button.current { background:var(--shop-accent); color:#fff; }
+.admin-pager vaadin-button.current { background:var(--shop-accent); color:var(--on-accent); }
 .pager-gap { color:var(--shop-muted); padding:0 .15rem; }
 
 .admin-card-list { display:none; }
@@ -621,7 +627,7 @@ vaadin-dialog-overlay vaadin-horizontal-layout,.admin-card vaadin-horizontal-lay
 .staff-area .header-staff-links .back-link:hover { color:var(--shop-accent); border-color:var(--shop-accent); }
 .staff-switcher { display:inline-flex; align-items:center; gap:.2rem; padding:.25rem; border:1px solid var(--shop-border); border-radius:62.4375rem; background:#fff; }
 .staff-switcher .header-nav-link { display:inline-flex; align-items:center; padding:.45rem 1rem; line-height:1.2; }
-.staff-switcher .header-nav-link[highlight] { background:var(--shop-accent); color:#fff; }
+.staff-switcher .header-nav-link[highlight] { background:var(--shop-accent); color:var(--on-accent); }
 
 /* ---- Desktop/phone variants of the same control ---- */
 .mobile-add, .admin-card .mobile-only { display:none; }
@@ -733,23 +739,23 @@ vaadin-dialog-overlay vaadin-horizontal-layout,.admin-card vaadin-horizontal-lay
 
 /* ---- Sidebar (desktop): matches the mockup ------------------------------------------------------------ */
 @media (min-width:861px) {
-  .admin-sidebar { background:#101825; border-radius:1.5rem; padding:.9rem .8rem 1rem; box-shadow:0 .75rem 2rem rgba(16,24,37,.22); }
+  .admin-sidebar { background:var(--shop-sidebar); border-radius:1.5rem; padding:.9rem .8rem 1rem; box-shadow:0 .75rem 2rem rgba(var(--shop-sidebar-rgb),.22); }
   .admin-collapse { gap:.75rem; padding:.2rem .5rem .85rem; margin:0 0 .15rem; border-radius:0; border-bottom:1px solid rgba(255,255,255,.08);
     color:#e6edf7; font-weight:650; font-size:.95rem; }
   .admin-collapse:hover { background:transparent; color:#fff; }
   .admin-collapse .collapse-label { flex:1 1 auto; min-width:0; white-space:nowrap; }
   .admin-collapse .collapse-panel { width:1.1rem; height:1.1rem; color:#aab6c6; }
-  .sidebar-logo { width:2.25rem; height:2.25rem; flex:none; display:grid; place-items:center; border-radius:.7rem; background:#1b2638;
+  .sidebar-logo { width:2.25rem; height:2.25rem; flex:none; display:grid; place-items:center; border-radius:.7rem; background:var(--shop-sidebar-raise);
     border:1px solid rgba(255,255,255,.08); color:#9fb0c8; }
   .sidebar-logo vaadin-icon { width:1.05rem; height:1.05rem; }
   .admin-nav { gap:.2rem; }
   .admin-nav-group { margin:1rem .75rem .35rem; font-size:.7rem; font-weight:600; letter-spacing:.1em; color:#8b97a7; }
   .admin-nav-item { padding:.7rem .85rem; border-radius:.8rem; color:#e1e8f2; font-weight:550; font-size:.95rem; }
   .admin-nav-item:hover { background:rgba(255,255,255,.06); color:#fff; }
-  .admin-nav-item.active { background:var(--shop-accent); color:#fff; font-weight:700; }   /* the same blue as buttons and the Administration pill */
+  .admin-nav-item.active { background:var(--shop-accent); color:var(--on-accent); font-weight:700; }   /* the same blue as buttons and the Administration pill */
   .sidebar-handle { position:absolute; right:-.85rem; top:50%; transform:translateY(-50%); z-index:2; width:1.7rem; height:2.6rem; display:grid; place-items:center;
-    border-radius:.65rem; background:#1b2638; border:1px solid rgba(255,255,255,.12); color:#cfd8e6; cursor:pointer; box-shadow:0 .25rem .75rem rgba(16,24,37,.3); }
-  .sidebar-handle:hover { background:#243149; color:#fff; }
+    border-radius:.65rem; background:var(--shop-sidebar-raise); border:1px solid rgba(255,255,255,.12); color:#cfd8e6; cursor:pointer; box-shadow:0 .25rem .75rem rgba(var(--shop-sidebar-rgb),.3); }
+  .sidebar-handle:hover { background:var(--shop-sidebar-raise2); color:#fff; }
   .sidebar-handle vaadin-icon { width:.8rem; height:.8rem; }
   .sidebar-collapsed .admin-collapse { padding:.2rem 0 .85rem; }
   .sidebar-collapsed .collapse-panel { display:none; }
@@ -787,7 +793,7 @@ vaadin-dialog-overlay vaadin-horizontal-layout,.admin-card vaadin-horizontal-lay
   .pos-tabs { display:grid; grid-template-columns:1fr 1fr; gap:.35rem; padding:.3rem; margin-bottom:1rem; border-radius:62.4375rem;
     background:var(--shop-soft); border:1px solid var(--shop-border); }
   .pos-tab { display:flex; align-items:center; justify-content:center; gap:.4rem; padding:.6rem; border-radius:62.4375rem; font-weight:700; cursor:pointer; }
-  .pos-tab.active { background:var(--shop-accent); color:#fff; }
+  .pos-tab.active { background:var(--shop-accent); color:var(--on-accent); }
   .pos-grid { display:block; }
   .pos-grid .pos-basket { display:none !important; }
   .pos-grid.show-basket .pos-products { display:none; }
